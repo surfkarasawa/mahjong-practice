@@ -344,7 +344,7 @@
   }
   // 効果音: 打牌は合成した「パチッ」を 3 種類 (毎回少しずつ違う音に)、立直は「シュッ＋強打」、和了は「手牌を倒すパタパタ」。iPhone は画面を触ったときに音を許可する決まりがあるので、そのときに準備する
   const Sfx = {
-    ctx: null, bufs: null, extra: {}, loading: null, extraLoading: null, i: 0, VOL: 0.35, waiting: null, unlocked: false,
+    ctx: null, bufs: null, extra: {}, loading: null, extraLoading: null, i: 0, VOL: 0.35, waiting: null, unlocked: false, stale: false, seen: null,
     // 音のファイルは、効果音が ON ならページを開いた時点で読み込んでおく (第一打牌に間に合うように)。
     // 読み込みと準備はタップ前でもできる。音を出すのだけはタップが必要 (iPhone の決まり)
     prepare() {
@@ -358,8 +358,9 @@
     },
     // 止まっていたら動かし直す。iPhone はほかのアプリに切り替えると「中断 (interrupted)」になるので、それも含めて戻す
     wake(gesture) {
-      if (!S.sfx) return;
+      if (!S.sfx && !S.voice) return;
       this.prepare();
+      if (gesture && (this.stale || (this.ctx && this.ctx.state === 'closed'))) this.rebuild();
       const c = this.ctx; if (!c) return;
       try {
         if (c.state !== 'running') c.resume().catch(() => { });
@@ -367,10 +368,40 @@
         if (gesture && !this.unlocked) { const b = c.createBuffer(1, 1, 22050), src = c.createBufferSource(); src.buffer = b; src.connect(c.destination); src.start(); this.unlocked = true; }
       } catch (e) { }
     },
+    // 音の出口 (AudioContext) を作り直す。読み込んだ音はそのまま使える
+    // iPhone の Safari は、ほかのアプリから戻ったとき、state は running なのに時計 (currentTime) が止まったままで
+    // 音が出ないことがある (WebKit のバグ 263627・276016 など)。resume() では直らないので、次のタップで新しくする
+    rebuild() {
+      const old = this.ctx, AC = window.AudioContext || window.webkitAudioContext;
+      try { this.ctx = new AC(); } catch (e) { return; }
+      this.stale = false; this.unlocked = false; this.seen = null;
+      try { if (old && old.state !== 'closed') old.close().catch(() => { }); } catch (e) { }
+    },
+    // ページに戻ってきたとき。タップの前でも鳴るように一度起こし、時計が進まなければ止めてから起こし直す
+    back() {
+      const c = this.ctx; if (!c) return;
+      if (TOUCH) this.stale = true; // スマホでは「動いているように見えて無音」もあるので、次のタップで必ず作り直す
+      this.wake(false);
+      const t = c.currentTime;
+      setTimeout(() => {
+        if (this.ctx !== c || document.hidden || c.currentTime > t) return;
+        this.stale = true;
+        try { c.suspend().catch(() => { }); } catch (e) { }
+        setTimeout(() => { if (this.ctx === c) try { c.resume().catch(() => { }); } catch (e) { } }, 200);
+      }, 300);
+    },
+    // 鳴らすたびに時計を見て、0.5 秒以上たったのに進んでいなければ「止まっている」とみなす
+    watch() {
+      const c = this.ctx, now = performance.now(), t = c.currentTime, p = this.seen;
+      if (p && p.c === c && now - p.now < 500) return;
+      if (p && p.c === c && p.run && c.state === 'running' && t === p.t) this.stale = true;
+      this.seen = { c, now, t, run: c.state === 'running' };
+    },
     // 準備が間に合わなかった音は、1 秒以内に準備できたらその場で鳴らす
     flush() { const w = this.waiting; this.waiting = null; if (w && performance.now() - w.t < 1000) this.play(w.kind); },
     play(kind) {
       if (!S.sfx) return;
+      if (this.ctx) this.watch();
       if (!this.ctx || !this.bufs) { this.prepare(); this.waiting = { kind, t: performance.now() }; return; }
       const buf = kind && this.extra[kind] || this.bufs[this.i++ % this.bufs.length];
       try {
@@ -381,33 +412,39 @@
       } catch (e) { }
     },
   };
-  // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・キタ)。端末に入っている日本語の読み上げ音声を使うので、音声ファイルは要らない
+  // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・ペー)。端末に入っている日本語の読み上げ音声のうち、女性の声を使う
   const Voice = {
     synth: window.speechSynthesis || null, unlocked: false, last: null,
     voices() {
       const l = (this.synth ? this.synth.getVoices() : []).filter(v => /^ja([-_]|$)/i.test(v.lang)), local = l.filter(v => v.localService);
-      return local.length ? local : l; // 通信が要る音声は遅れるので、端末の中の音声を先に使う
+      const all = local.length ? local : l; // 通信が要る音声は遅れるので、端末の中の音声を先に使う
+      const f = all.filter(v => /kyoko|o-?ren|sandy|shelley|flo|nanami|haruka|ayumi|sayaka|siri.*(女|female)/i.test(v.name));
+      return f.length ? f : all.filter(v => !/eddy|reed|rocko|grand|otoya|hattori|ichiro|keita/i.test(v.name));
     },
     // iPhone は、タップの中で一度しゃべらせておかないと声が出ない
-    unlock() { if (this.unlocked || !S.voice || !this.synth) return; this.unlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; this.synth.speak(u); } catch (e) { } },
+    unlock() { if (this.unlocked || !S.voice || !this.synth) return; this.unlocked = true; try { this.synth.cancel(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; this.synth.speak(u); } catch (e) { } },
+    // ページに戻ってきたら、止まったままの発声を捨てて、次のタップでもう一度声を出せるようにする
+    back() { this.unlocked = false; try { if (this.synth) { this.synth.cancel(); this.synth.resume(); } } catch (e) { } },
     say(word, seat) {
       if (!S.voice || !this.synth || !word) return;
       try {
         const r = rel(seat), vs = this.voices(), u = new SpeechSynthesisUtterance(word);
         u.lang = 'ja-JP'; if (vs.length) u.voice = vs[r % vs.length];
         // 席ごとに声の高さを変えて、だれの声か分かるようにする
-        u.pitch = [1.1, 0.75, 1.45, 0.95][r]; u.rate = 1.15; u.volume = 1;
+        u.pitch = [1.35, 1.15, 1.6, 1.25][r]; u.rate = 1.15; u.volume = 1;
         if (this.synth.speaking || this.synth.pending) this.synth.cancel();
         this.last = u; // 途中で消えて無音になるのを防ぐため、持っておく
         this.synth.speak(u);
       } catch (e) { }
     }
   };
-  for (const ev of ['pointerup', 'touchend', 'keydown']) addEventListener(ev, () => Voice.unlock(), { capture: true });
-  for (const ev of ['pointerdown', 'touchend', 'keydown']) addEventListener(ev, () => Sfx.wake(true), { capture: true });
+  // iPhone で「音を出してよい操作」と認められるのは指を離したとき。指を置いただけ (pointerdown) では作り直さない
+  for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, () => { Sfx.wake(true); Voice.unlock(); }, { capture: true });
+  addEventListener('pointerdown', () => Sfx.wake(false), { capture: true });
   // ページに戻ってきたとき (アプリの切り替え・タブの切り替え・戻るボタン) にも動かし直す
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) Sfx.wake(false); });
-  addEventListener('pageshow', () => Sfx.wake(false));
+  const audioBack = () => { Sfx.back(); Voice.back(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) audioBack(); });
+  addEventListener('pageshow', e => { if (e.persisted) audioBack(); else Sfx.wake(false); });
   addEventListener('focus', () => Sfx.wake(false));
   Sfx.prepare();
   function use3d() { return !!(S.tilt && window.Table3D && window.Table3D.ok); }
@@ -1622,7 +1659,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     if (type === 'discard' && d.riichi) Voice.say('リーチ', d.seat);
     if (type === 'call') Voice.say({ chi: 'チー', pon: 'ポン', minkan: 'カン' }[d.type], d.seat);
     if (type === 'kan') Voice.say('カン', d.seat);
-    if (type === 'kita') Voice.say('キタ', d.seat);
+    if (type === 'kita') Voice.say('ペー', d.seat);
     if (type === 'result' && (d.kind === 'tsumo' || d.kind === 'ron')) Voice.say(d.kind === 'tsumo' ? 'ツモ' : 'ロン', d.winners[0].seat);
     if (type === 'discard' && d.riichi) {
       say(d.seat === S.me ? '立直！がんばれ〜' : `${G.players[d.seat].name}が立直！危ない牌に気をつけて`);
