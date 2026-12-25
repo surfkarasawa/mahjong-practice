@@ -152,7 +152,7 @@
   // 理・鳴・和・切・北のボタン。雀魂と同じで、1局ごとに「理だけ ON」に戻す
   const autoDefault = () => ({ sort: true, nocall: false, win: false, tsumogiri: false, kita: false });
   const S = {
-    G: null, me: 0, pending: null, reveal: false, hint: true, tilt: true, sfx: true, tap2: false, lift: null,
+    G: null, me: 0, pending: null, reveal: false, hint: true, tilt: true, sfx: true, voice: true, tap2: false, lift: null,
     // 雀魂風の切り替え: 理牌・鳴きなし・自動和了・自動ツモ切り・自動北抜き
     auto: autoDefault(), handOrder: null,
     freq: 'every', tier: 'quick', oppTier: 'quick',
@@ -165,11 +165,11 @@
   try { if (window.caches) caches.open(AI_CACHE).then(c => c.keys().then(ks => ks.filter(k => /\/models\/riichi-[34]p-2612\.safetensors$/.test(k.url)).forEach(k => c.delete(k)))).catch(() => { }); } catch (e) { }
   try { if (window.caches) caches.keys().then(ks => ks.filter(k => k.startsWith('mj-ai-') && k !== AI_CACHE).forEach(k => caches.delete(k))).catch(() => { }); } catch (e) { }
   let S_setup0 = null;
-  try { const sv = JSON.parse(localStorage.getItem('mj-settings') || '{}'); S_setup0 = sv.setup || null; if (sv.reveal) S.reveal = true; Object.assign(S, { freq: sv.freq || S.freq, tier: sv.tier || S.tier, hint: sv.hint ?? S.hint, speedLv: sv.speedLv || S.speedLv, tilt: sv.tilt !== false, sfx: sv.sound !== false, tap2: !!sv.tap2, players: sv.players === 3 ? 3 : 4, rule: sv.rule === 'tenhou' ? 'tenhou' : 'majsoul' }); } catch (e) { }
+  try { const sv = JSON.parse(localStorage.getItem('mj-settings') || '{}'); S_setup0 = sv.setup || null; if (sv.reveal) S.reveal = true; Object.assign(S, { freq: sv.freq || S.freq, tier: sv.tier || S.tier, hint: sv.hint ?? S.hint, speedLv: sv.speedLv || S.speedLv, tilt: sv.tilt !== false, sfx: sv.sound !== false, voice: sv.voice !== false, tap2: !!sv.tap2, players: sv.players === 3 ? 3 : 4, rule: sv.rule === 'tenhou' ? 'tenhou' : 'majsoul' }); } catch (e) { }
   // 2タップで打牌: 指で操作する端末 (スマホ・タブレット) だけで選べる。PC はマウスを乗せると牌が上がり、1クリックで切る (雀魂の PC 版と同じ)
   const TOUCH = (() => { try { return matchMedia('(hover: none)').matches; } catch (e) { return false; } })();
   const tap2On = () => TOUCH && !!S.tap2;
-  const saveSettings = () => { try { localStorage.setItem('mj-settings', JSON.stringify({ freq: S.freq, tier: S.tier, hint: S.hint, speedLv: S.speedLv, tilt: S.tilt, sound: !!S.sfx, tap2: !!S.tap2, players: S.players, rule: S.rule, setup: S.setup || S_setup0, reveal: !!S.reveal })); } catch (e) { } };
+  const saveSettings = () => { try { localStorage.setItem('mj-settings', JSON.stringify({ freq: S.freq, tier: S.tier, hint: S.hint, speedLv: S.speedLv, tilt: S.tilt, sound: !!S.sfx, voice: !!S.voice, tap2: !!S.tap2, players: S.players, rule: S.rule, setup: S.setup || S_setup0, reveal: !!S.reveal })); } catch (e) { } };
 
   // ---------- 牌 ----------
   // 筒子・索子は SVG で絵柄を描く (viewBox 30x40)
@@ -381,6 +381,29 @@
       } catch (e) { }
     },
   };
+  // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・キタ)。端末に入っている日本語の読み上げ音声を使うので、音声ファイルは要らない
+  const Voice = {
+    synth: window.speechSynthesis || null, unlocked: false, last: null,
+    voices() {
+      const l = (this.synth ? this.synth.getVoices() : []).filter(v => /^ja([-_]|$)/i.test(v.lang)), local = l.filter(v => v.localService);
+      return local.length ? local : l; // 通信が要る音声は遅れるので、端末の中の音声を先に使う
+    },
+    // iPhone は、タップの中で一度しゃべらせておかないと声が出ない
+    unlock() { if (this.unlocked || !S.voice || !this.synth) return; this.unlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; this.synth.speak(u); } catch (e) { } },
+    say(word, seat) {
+      if (!S.voice || !this.synth || !word) return;
+      try {
+        const r = rel(seat), vs = this.voices(), u = new SpeechSynthesisUtterance(word);
+        u.lang = 'ja-JP'; if (vs.length) u.voice = vs[r % vs.length];
+        // 席ごとに声の高さを変えて、だれの声か分かるようにする
+        u.pitch = [1.1, 0.75, 1.45, 0.95][r]; u.rate = 1.15; u.volume = 1;
+        if (this.synth.speaking || this.synth.pending) this.synth.cancel();
+        this.last = u; // 途中で消えて無音になるのを防ぐため、持っておく
+        this.synth.speak(u);
+      } catch (e) { }
+    }
+  };
+  for (const ev of ['pointerup', 'touchend', 'keydown']) addEventListener(ev, () => Voice.unlock(), { capture: true });
   for (const ev of ['pointerdown', 'touchend', 'keydown']) addEventListener(ev, () => Sfx.wake(true), { capture: true });
   // ページに戻ってきたとき (アプリの切り替え・タブの切り替え・戻るボタン) にも動かし直す
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Sfx.wake(false); });
@@ -405,6 +428,88 @@
     const h = S.G && S.G.h; if (!h) return [];
     const out = []; for (let i = 0; i < h.doraCount; i++) out.push((S.G.n === 3 ? MJ.nextDora3 : MJ.nextDora)(h.doraInds[i] >> 2));
     return out;
+  }
+  // ---------- 局面を残して AI に聞く (notes.js) ----------
+  // 自分が判断するたびに、そのときの局面を文章で控えておく。打牌したあとでも、直前の局面を残したり聞いたりできる
+  function noteStart(A, o) {
+    const G = S.G, call = A.type === 'call';
+    S.note = { A, saved: false, n: {
+      id: Date.now(), n: G.n, rule: G.rule, title: `${G.roundName()} ${G.honba}本場 ${junme()}巡目 ・ ${call ? `鳴き判断 (${RELNAME[rel(o.from)]}の${MJ.tileName(o.tile)})` : '打牌'}`,
+      hand: MJ.sortIds(G.h.P[S.me].hand.filter(id => id !== G.h.P[S.me].drawn)).concat(G.h.P[S.me].drawn != null ? [G.h.P[S.me].drawn] : []), drawn: G.h.P[S.me].drawn != null,
+      state: stateText(S.me),
+      ask: call ? `${RELNAME[rel(o.from)]}が ${MJ.tileName(o.tile)} を${o.kita ? '抜いた' : o.chankan ? 'カンした' : '切った'}。選べるのは ${[o.ron && 'ロン', o.pon && 'ポン', o.chi.length && 'チー', o.kan && 'カン', 'スルー'].filter(Boolean).join('・')}`
+        : `自分の番。何を切るか${o.riichi.length ? '（立直もできる）' : ''}${o.tsumo ? '（ツモ和了もできる）' : ''}`,
+      engine: handFacts(S.me) + '\n' + engineLinesForPrompt(A), rec: null, choice: null } };
+    syncNotes();
+  }
+  // 推奨手は AI が考え終わってから入れる
+  function noteFill(N) {
+    const M = N.A.miai;
+    if (M) N.n.rec = { src: M.src || 'Miai', diff: !!M.diff, list: M.list.map((c, i) => ({ label: c.label, num: advNum(M, c, i) })) };
+    return N.n;
+  }
+  function noteChoice(text) {
+    const N = S.note; if (!N || N.n.choice) return;
+    N.n.choice = text; noteFill(N);
+    if (N.saved && Notes.Store.get(N.n.id)) Notes.Store.put(N.n);
+  }
+  // AI がまだ考えているときは、少しだけ待つ
+  async function noteNowReady() {
+    const N = S.note; if (!N) return null;
+    for (let i = 0; i < 50 && N.A.ai && !N.A.miai && S.pending && S.analysis === N.A; i++) await sleep(100);
+    noteFill(N); return N;
+  }
+  async function noteSave() {
+    const N = await noteNowReady(); if (!N) return;
+    N.saved = Notes.Store.put(N.n);
+    noteMsg(N.saved ? `残しました: ${N.n.title}` : Notes.Store.load().length >= Notes.MAX ? `${Notes.MAX}件でいっぱいです。「残した局面」から消してください。` : 'ブラウザの保存容量が足りず、残せませんでした。');
+    syncNotes();
+  }
+  function noteMsg(t) { const el = $('#note-msg'); el.textContent = t; clearTimeout(noteMsg.t); noteMsg.t = setTimeout(() => { el.textContent = ''; }, 4000); }
+  function syncNotes() {
+    const c = Notes.Store.load().length;
+    $('#note-list').textContent = `残した局面 (${c})`; $('#setup-notes').textContent = `🔖 残した局面 (${c})`;
+    $('#note-ask').disabled = $('#note-save').disabled = !S.note;
+  }
+  function noteHead(n) {
+    const ids = Array.isArray(n.hand) ? n.hand.filter(x => Number.isInteger(x) && x >= 0 && x < 136) : [], cut = n.drawn ? ids.length - 1 : ids.length;
+    return `<div class="nt-hand">${ids.map((id, i) => `<span class="${i === cut ? 'dr' : ''}">${tileHTML(id, 'sm')}</span>`).join('')}</div>
+      <div class="nt-rec">${n.rec ? `${esc(n.rec.src)}: ${n.rec.list.slice(0, 3).map(c => `<b>${esc(c.label)}</b> ${esc(c.num)}`).join(' ／ ')}` : '<span class="muted">AIの推奨なし</span>'}<br>自分: ${n.choice ? `<b>${esc(n.choice)}</b>` : '<span class="muted">まだ選んでいません</span>'}</div>`;
+  }
+  // 1 つの局面について AI に聞く画面
+  function showNote(n, back) {
+    const ov = $('#notes');
+    ov.innerHTML = `<div class="dlg"><h2>AIに理由を聞く</h2><p class="pf-info">${esc(n.title)}</p>${noteHead(n)}
+      <label class="nt-q">追加で聞きたいこと（なくてもOK）<textarea id="nt-q" rows="2" placeholder="例: ここは押し引きの場面？"></textarea></label>
+      <div class="pf-btns"><a class="primary pf-a" id="nt-claude" href="https://claude.ai/new" target="_blank" rel="noopener">💬 質問文をコピーして Claude を開く</a>
+        <button type="button" class="stats-btn" id="nt-copy">📋 質問文だけコピー（ほかのAI用）</button></div>
+      <p class="pf-msg" id="nt-msg" aria-live="polite"></p>
+      <details class="nt-pre"><summary>質問文を見る</summary><pre id="nt-text"></pre></details>
+      <p class="st-note">Miai などの麻雀AIが出すのは確率だけで、理由は出しません。Claude の答えは、局面から考えた推測の説明です。</p>
+      <div class="st-actions"><button type="button" class="stats-btn" id="nt-keep"></button><button type="button" class="primary" id="nt-close">${back ? '一覧に戻る' : '閉じる'}</button></div></div>`;
+    ov.hidden = false;
+    const text = () => Notes.prompt(n, $('#nt-q').value), msg = t => { $('#nt-msg').textContent = t; };
+    const show = () => { $('#nt-text').textContent = text(); }; show(); $('#nt-q').oninput = show;
+    // リンクなのでスマホでもブロックされない。開く前にコピーしておき、貼り付けてもらう
+    $('#nt-claude').onclick = () => { copyText(text()).then(ok => msg(ok ? 'コピーしました。開いた Claude の入力欄に貼り付けて送信してください。' : 'コピーできませんでした。「質問文を見る」から選んでコピーしてください。')); };
+    $('#nt-copy').onclick = () => { copyText(text()).then(ok => msg(ok ? '質問文をコピーしました。' : 'コピーできませんでした。「質問文を見る」から選んでコピーしてください。')); };
+    const keep = $('#nt-keep'), has = () => !!Notes.Store.get(n.id), sync = () => { keep.textContent = has() ? '🔖 残してあります' : '🔖 この局面を残す'; keep.disabled = has(); }; sync();
+    keep.onclick = () => { const ok = Notes.Store.put(n); if (!ok) msg('残せませんでした（件数か保存容量がいっぱいです）。'); else if (S.note && S.note.n === n) S.note.saved = true; sync(); syncNotes(); };
+    $('#nt-close').onclick = () => { if (back) showNotes(); else ov.hidden = true; };
+  }
+  function showNotes() {
+    const ov = $('#notes'), l = Notes.Store.load().slice().sort((a, b) => b.id - a.id);
+    ov.innerHTML = `<div class="dlg"><h2>残した局面</h2>${l.length ? `<ul class="nt-list">${l.map(n => `<li><div class="nt-t"><b>${esc(n.title)}</b><span class="muted">${fmtAt(n.id)}</span></div>${noteHead(n)}
+      <div class="nt-b"><button type="button" class="stats-btn" data-open="${n.id}">💬 AIに聞く</button><button type="button" class="stats-btn" data-del="${n.id}">削除</button></div></li>`).join('')}</ul>` : '<p class="muted">まだありません。対局中に「🔖 局面を残す」を押すと、ここにたまります。</p>'}
+      <p class="st-note">この端末のブラウザの中に、${Notes.MAX}件まで保存します。</p>
+      <div class="st-actions"><span></span><button type="button" class="primary" id="nt-close">閉じる</button></div></div>`;
+    ov.hidden = false;
+    ov.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const n = Notes.Store.get(+b.dataset.open); if (n) showNote(n, true); });
+    ov.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; return; }
+      Notes.Store.remove(+b.dataset.del); if (S.note && S.note.n.id === +b.dataset.del) S.note.saved = false; syncNotes(); showNotes();
+    });
+    $('#nt-close').onclick = () => { ov.hidden = true; };
   }
   function render() {
     const G = S.G; if (!G || !G.h) return;
@@ -458,7 +563,7 @@
         if (v == null) e.removeAttribute(a); else if (e.getAttribute(a) !== v) e.setAttribute(a, v);
       }
     });
-    for (const sel of ['.melds.mine', '#actions', '.autobar']) {
+    for (const sel of ['.waits', '.melds.mine', '#actions', '.autobar']) {
       const o = hand.querySelector(sel), n = nh.querySelector(sel);
       if (o && n && o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
     }
@@ -514,12 +619,41 @@
     const bodyHTML = body.map(mk).join('');
     if (drawn != null && P.hand.includes(drawn) && !drawnHTML) drawnHTML = mk(drawn);
     return `<div class="hand-area">
+      <div class="waits" aria-live="polite">${waitsHTML()}</div>
       <div class="hand-row"><div class="hand">${bodyHTML}${drawnHTML ? `<span class="drawn">${drawnHTML}</span>` : ''}</div>
       <div class="melds mine">${P.melds.map(m => meldHTML(m, S.me)).join('')}${kitaHTML(P)}</div></div>
       <div class="act-row"><div class="actions" id="actions">${actionsHTML()}</div><div class="autobar">${autobarHTML()}</div></div>
     </div>`;
   }
 
+  // 聴牌しているときの待ち: 手牌のすぐ上に、待ち牌・残り枚数・フリテン・役なしを出す
+  function waitsHTML() {
+    const G = S.G, P = G.h.P[S.me], pd = S.pending, turn = pd && pd.req.type === 'turn';
+    const line = (ws, fu, riichi, lead) => {
+      if (!ws.length) return '';
+      const tag = w => w.ron > 0 ? '' : w.tsumo > 0 ? '<i>ツモのみ</i>' : '<i>役なし</i>';
+      const all = !riichi && new Set(ws.map(tag)).size === 1 ? tag(ws[0]) : null; // 全部同じなら最後に 1 回だけ
+      return `<div class="wl">${lead}<b>待ち</b>${ws.map(w => `<span class="w1${w.rem ? '' : ' none'}">${kindHTML(w.k, 'sm')}<em>${w.rem}枚</em>${all == null && !riichi ? tag(w) : ''}</span>`).join('')}${all || ''}${fu ? '<span class="fu">フリテン</span>' : ''}</div>`;
+    };
+    if (turn && !P.riichi) {
+      const A = S.analysis; if (!A || A.type !== 'turn' || !A.tenpai.length) return '';
+      // 牌にマウスを乗せる・2タップで上げると、その牌を切ったときの待ち。それ以外は候補を 2 つまで
+      const f = [S.hover, S.lift].find(id => id != null && P.hand.includes(id));
+      let list = f != null ? A.tenpai.filter(t => t.k === (f >> 2)) : [];
+      if (!list.length) list = A.tenpai.filter(t => !S.riichiMode || t.canR).sort((a, b) => (b.k === A.bestK) - (a.k === A.bestK));
+      // 待ちも状態も同じになる打牌は 1 行にまとめる
+      const rows = new Map();
+      for (const t of list) { const k = JSON.stringify([t.fu, t.waits.map(w => [w.k, w.rem, w.ron > 0, w.tsumo > 0])]); if (rows.has(k)) rows.get(k).ks.push(t.k); else rows.set(k, { t, ks: [t.k] }); }
+      return [...rows.values()].slice(0, 2).map(({ t, ks }) => line(t.waits, t.fu, false, `<span class="wd">打${ks.map(k => kindHTML(k, 'sm')).join('')}→</span>`)).join('');
+    }
+    // 立直後のツモ番は、ツモった牌を除いた 13 枚で見る
+    const h13 = P.riichi && P.drawn != null ? P.hand.filter(id => id !== P.drawn) : P.hand;
+    if (h13.length % 3 !== 1) return '';
+    const vis = G.visible(S.me), key = [h13, P.riichi, G.doraInds(), P.melds.length, vis].join('|');
+    if (!S.waitMemo || S.waitMemo.key !== key) S.waitMemo = { key, ws: MJ.waitValues(G, S.me, h13, !!P.riichi) };
+    const ws = S.waitMemo.ws;
+    return line(ws, ws.length > 0 && G.isFuriten(S.me, ws.map(w => w.k)), !!P.riichi, '');
+  }
   function actionsHTML() {
     const pd = S.pending;
     if (!pd && S.reserve != null && S.G.h.P[S.me].hand.includes(S.reserve)) return `<span class="wait-note">次の手番で ${tileHTML(S.reserve, 'sm')} を切ります(予約中・もう一度押すと取り消し)</span>`;
@@ -586,6 +720,10 @@
       const ab = e.target.closest('.autobar [data-auto]');
       if (ab) return toggleAuto(ab.dataset.auto);
     });
+    // マウスを乗せた牌を切ったときの待ちに切り替える
+    const hover = id => { if (S.hover === id) return; S.hover = id; const w = $('#table .waits'); if (w && S.G && S.G.h) { S.doraNow = new Set(doraKinds()); w.innerHTML = waitsHTML(); S.doraNow = null; } };
+    tbl.addEventListener('pointerover', e => { if (e.pointerType !== 'mouse') return; const t = e.target.closest('.hand .t[data-id]'); hover(t ? +t.dataset.id : null); });
+    tbl.addEventListener('pointerleave', () => hover(null));
     tbl.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       const t = e.target.closest('.hand .t.can, .hand .t.pre');
@@ -599,6 +737,7 @@
     if (r.type === 'discard') S.lift = null;
     if (coachKind === 'advice') stopCoach('(打牌したので中断)');
     const act = r.type === 'discard' ? `打${MJ.tileName(r.tile)}${r.riichi ? 'で立直' : ''}` : ({ tsumo: 'ツモ和了', ron: 'ロン', pon: 'ポン', chi: 'チー', kan: 'カン', ankan: '暗槓', kakan: '加槓', pass: 'スルー', kyuushu: '九種九牌で流局' })[r.type];
+    if (act) noteChoice(r.type === 'discard' && pd.req.opts.drawn === r.tile && !r.riichi ? act + '(ツモ切り)' : r.type === 'chi' ? `チー(${r.combo.map(MJ.tileName).join('')})` : act);
     if (act && S.convo) S.convo.push({ role: 'user', content: `[あなたの選択] ${act}${S.analysis && S.analysis.type === 'turn' && r.type === 'discard' ? ` (エンジン推奨は打${MJ.NAMES[S.analysis.engK]})` : ''}` });
     $('#ask').disabled = true;
     pd.resolve(r); render();
@@ -644,15 +783,15 @@
     const G = S.G, h = G.h, P = h.P[seat];
     const rk = G.ranking();
     const lines = [];
-    lines.push(`局: ${G.roundName()} ${G.honba}本場 / 供託 ${G.kyotaku * 1000}点 / 残り山 ${h.wall.length}枚 / ${G.length === 1 ? '東風戦: 東4局がオーラス(30000点未満なら南入)' : '東南戦: 南4局がオーラス(30000点未満なら西入)'}`);
-    lines.push(`ドラ表示牌: ${G.doraInds().map(MJ.tileName).join(' ')} → ドラ: ${G.doraInds().map(id => MJ.NAMES[MJ.nextDora(id >> 2)]).join(' ')} (赤5は各1枚)`);
+    lines.push(`局: ${G.roundName()} ${G.honba}本場 / 供託 ${G.kyotaku * 1000}点 / 残り山 ${h.wall.length}枚 / ${`${G.length === 1 ? '東風戦: 東' : '東南戦: 南'}${G.n}局がオーラス(${G.target}点未満なら${G.length === 1 ? '南入' : '西入'})`}`);
+    lines.push(`ドラ表示牌: ${G.doraInds().map(MJ.tileName).join(' ')} → ドラ: ${G.doraInds().map(id => MJ.NAMES[(G.n === 3 ? MJ.nextDora3 : MJ.nextDora)(id >> 2)]).join(' ')} (赤5は各1枚)`);
     lines.push('点数: ' + G.seats().map(i => (seat + i) % G.n).map(s => `${s === seat ? 'あなた' : RELNAME[posOf((s - seat + G.n) % G.n)]}(${WIND(G.seatWind(s))}家${G.dealer === s ? '・親' : ''}) ${G.players[s].score}点 ${rk.indexOf(s) + 1}位`).join(' / '));
     lines.push('河 (古い順, *=立直宣言牌, ~=ツモ切り, [鳴]=鳴かれた):');
     for (let i = 0; i < G.n; i++) {
       const s = (seat + i) % G.n, Q = h.P[s];
       const rv = Q.river.map(r => (r.riichi ? '*' : '') + MJ.tileName(r.id) + (r.tsumogiri ? '~' : '') + (r.called ? '[鳴]' : '')).join(' ') || '(なし)';
       const ml = Q.melds.map(m => ({ chi: 'チー', pon: 'ポン', minkan: '明槓', kakan: '加槓', ankan: '暗槓' }[m.type]) + ' ' + MJ.sortIds(m.tiles).map(MJ.tileName).join('')).join(', ');
-      lines.push(` ${i === 0 ? 'あなた' : RELNAME[i]}(${WIND(G.seatWind(s))}家)${Q.riichi ? ` 【立直中 ${Q.riichiTurn + 1}巡目】` : ''}: ${rv}${ml ? ' / 副露: ' + ml : ''}`);
+      lines.push(` ${i === 0 ? 'あなた' : RELNAME[i]}(${WIND(G.seatWind(s))}家)${Q.riichi ? ` 【立直中 ${Q.riichiTurn + 1}巡目】` : ''}: ${rv}${ml ? ' / 副露: ' + ml : ''}${Q.kita && Q.kita.length ? ` / 北抜き ${Q.kita.length}枚` : ''}`);
     }
     const hand = P.hand.filter(id => id !== P.drawn);
     lines.push(`あなたの手牌: ${MJ.sortIds(hand).map(MJ.tileName).join(' ')}${P.drawn != null ? ` / ツモ: ${MJ.tileName(P.drawn)}` : ''}${P.melds.length ? ` / 副露 ${P.melds.length}組` : ''}`);
@@ -1000,6 +1139,7 @@
     const o = pd.req.opts;
     S.analysis = pd.req.type === 'turn' ? analyzeTurn(S.me, o) : analyzeCall(S.me, o);
     S.analysis.miai = null;
+    noteStart(S.analysis, o);
     const usePxr = !!(S.pxr && S.assistPxr && !S.pxr.broken);
     const useEps = !usePxr && !!(S.eps && S.assistEps && !S.eps.broken);
     const useMiai = !usePxr && !useEps && S.miai && S.assistMiai;
@@ -1479,6 +1619,11 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     }
     if (type === 'discard' && d.seat !== S.me && use3d()) await showPull(G, d);
     if (type === 'discard') Sfx.play(d.riichi ? 'riichi' : null);
+    if (type === 'discard' && d.riichi) Voice.say('リーチ', d.seat);
+    if (type === 'call') Voice.say({ chi: 'チー', pon: 'ポン', minkan: 'カン' }[d.type], d.seat);
+    if (type === 'kan') Voice.say('カン', d.seat);
+    if (type === 'kita') Voice.say('キタ', d.seat);
+    if (type === 'result' && (d.kind === 'tsumo' || d.kind === 'ron')) Voice.say(d.kind === 'tsumo' ? 'ツモ' : 'ロン', d.winners[0].seat);
     if (type === 'discard' && d.riichi) {
       say(d.seat === S.me ? '立直！がんばれ〜' : `${G.players[d.seat].name}が立直！危ない牌に気をつけて`);
       addLog(`${seatLabel(d.seat)} 立直 (宣言牌 ${MJ.tileName(d.tile)})`, 'rch');
@@ -1806,6 +1951,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     fitTable();
     // 小さいスマホでは、対局が始まったら卓の上端まで自動でスクロールする (卓と手牌を1画面に)
     if (matchMedia('(max-width:385px),(max-width:980px) and (max-height:600px)').matches && !matchMedia('(orientation:landscape) and (max-height:500px) and (pointer:coarse)').matches) setTimeout(() => $('#table').scrollIntoView({ block: 'start', behavior: 'smooth' }), 300);
+    S.note = null; syncNotes();
     S.log = []; S.convo = []; S.handsSeen = 0; $('#chat-log').innerHTML = '';
     if (S.startNote) { const n = document.createElement('div'); n.className = 'msg sys'; n.textContent = S.startNote; $('#chat-log').appendChild(n); S.startNote = ''; }
     $('#quit-btn').hidden = false;
@@ -1913,6 +2059,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     $('#tap2').checked = !!S.tap2; $('#tap2s').value = S.tap2 ? '1' : '0';
     $('#tap2').onchange = e => setTap2(e.target.checked); $('#tap2s').onchange = e => setTap2(e.target.value === '1');
     $('#sfx').checked = !!S.sfx; $('#sfx').onchange = e => { S.sfx = e.target.checked; saveSettings(); if (S.sfx) { Sfx.wake(true); setTimeout(() => Sfx.play(), 300); } };
+    $('#voice').checked = !!S.voice; $('#voice').onchange = e => { S.voice = e.target.checked; saveSettings(); if (S.voice) Voice.say('リーチ', S.me); };
     $('#tilt').checked = !!S.tilt; document.body.classList.toggle('tilt', !!S.tilt); if (S.tilt) load3d();
     $('#tilt').onchange = e => { S.tilt = e.target.checked; document.body.classList.toggle('tilt', S.tilt); if (S.tilt) load3d(); saveSettings(); fitTable(); S.boardInner = null; render(); };
     addEventListener('table3d-ready', () => { S.boardInner = null; if (S.G) render(); });
@@ -1948,6 +2095,8 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     ['opp1', 'opp2', 'opp3', 'assist'].forEach(id => $('#' + id).addEventListener('change', syncNote));
     $('#players').onchange = () => { syncPlayers(); syncNote(); }; syncPlayers(); syncNote();
     Stats.fixOldSanma();
+    $('#note-ask').onclick = async () => { const N = await noteNowReady(); if (N) showNote(N.n, false); };
+    $('#note-save').onclick = noteSave; $('#note-list').onclick = $('#setup-notes').onclick = showNotes; syncNotes();
     $('#stats-btn').onclick = () => openStats(false); $('#setup-stats').onclick = () => openStats(true);
     $('#quit-btn').onclick = quitGame;
     $('#speed').oninput = e => { S.speedLv = +e.target.value; $('#speed-lab').textContent = speedName(S.speedLv); };

@@ -3,6 +3,7 @@
 > **個人用の改造版です。** 元のサイトは [ryubosteri-art/mahjong-practice](https://github.com/ryubosteri-art/mahjong-practice)（ryubosteri-art さん作、GPL-3.0）。
 > 2026-12-25 からの変更点:
 > - 対局の途中保存と「続きから」を追加（`resume.js`、`engine.js`・`ui.js`・`index.html` の変更）
+> - 発声（端末の読み上げ音声）、聴牌時の待ちの表示、局面を残して文章の AI に理由を聞く機能を追加（`notes.js`、`ui.js`・`index.html` の変更）
 > - 元の作者のアクセス解析タグと、AI データの配信元（Cloudflare）の設定を外した（データはこのリポジトリから読む）
 
 CPUやMiai相手に四人東風戦(設定で東南戦も可)を打ちながら、推奨手と解析を見て練習できるWebページ。

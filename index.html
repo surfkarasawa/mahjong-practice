@@ -248,10 +248,32 @@ details summary{cursor:pointer;font-size:13px;font-weight:700}
 .dlg p{margin:0}
 .stats-btn[hidden]{display:none}
 /* おすすめ表示「出さない」: アシスタント欄は見出しと選択欄だけにする */
-.coach.off>:not(.coach-head){display:none!important}
+.coach.off>:not(.coach-head):not(.note-row){display:none!important}
 .coach.off .coach-head{border-bottom:0;margin-bottom:0;padding-bottom:0}
 #stats{z-index:21}
-#paifu{z-index:45}
+#paifu,#notes{z-index:45}
+/* 局面を残す・AI に聞く */
+.note-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.note-row .stats-btn{font-size:12.5px;padding:5px 10px}.note-row .stats-btn:disabled{opacity:.45;cursor:default}
+#note-msg{font-size:12px;color:var(--muted)}
+.nt-hand{display:flex;flex-wrap:wrap;gap:1px}.nt-hand .dr{margin-left:6px}
+.nt-rec{font-size:13px;line-height:1.6}
+.nt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.nt-list li{border:1px solid var(--line,#ddd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.nt-t{display:flex;justify-content:space-between;gap:8px;font-size:13px}.nt-b{display:flex;gap:8px;flex-wrap:wrap}
+.nt-q{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.nt-q textarea{font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);resize:vertical}
+.nt-pre pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow-y:auto;margin:6px 0 0}
+/* 聴牌時の待ち: 卓の下端に重ねて出す (手牌やボタンの位置が動かないように) */
+.hand-area{position:relative}
+.waits{position:absolute;left:0;right:0;bottom:calc(100% + 14px);display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;z-index:3}
+.waits:empty{display:none}
+.waits .wl{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 7px;max-width:100%;padding:3px 10px;border-radius:9px;background:rgba(10,24,18,.84);color:#fff;font-size:12.5px}
+.waits .wd,.waits .w1{display:inline-flex;align-items:center;gap:2px}.waits em{font-style:normal;font-variant-numeric:tabular-nums}
+.waits .none{opacity:.45}.waits i{font-style:normal;font-size:11px;color:#ffd27a}
+.waits .fu{background:#c0392b;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:700}
+/* スマホの縦画面は卓が小さいので 1 行だけ (左右の名前札の間に収める) */
+@media (max-width:620px){.waits{bottom:calc(100% + 9px)}.waits .wl{font-size:11.5px;gap:2px 5px;padding:2px 7px}.waits .wl:nth-child(n+2){display:none}}
 .setup-foot{align-items:center}
 .st-tabs{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--go);border-radius:10px;overflow:hidden;flex:none}
 .st-tabs button{font:inherit;font-size:14px;font-weight:700;min-height:44px;border:0;background:var(--panel);color:var(--go);cursor:pointer}
@@ -426,6 +448,7 @@ body.tilt #table{background:#15382a;background-image:none}
   header.bar .toggles{margin-left:0;gap:4px 10px;font-size:12px}
   header.bar .toggles .stats-btn{font-size:12px;padding:3px 10px}
   .speed-range{width:90px}
+  .waits{position:static;order:9}
   .coach{grid-area:coach;position:static;max-height:none;padding:10px}
 }
 </style>
@@ -440,6 +463,7 @@ body.tilt #table{background:#15382a;background-image:none}
         <label><input type="checkbox" id="reveal"> <span>他家の手牌を公開<span class="lab-sub">(検討用)</span></span></label>
         <label><input type="checkbox" id="tilt"> 立体表示</label>
         <label><input type="checkbox" id="sfx"> 効果音</label>
+        <label><input type="checkbox" id="voice"> 発声</label>
         <label id="tap2-row" hidden><input type="checkbox" id="tap2"> 2タップで打牌</label>
         <button type="button" id="stats-btn" class="stats-btn">📊 成績を見る</button>
         <button type="button" id="quit-btn" class="stats-btn" hidden>⚙ 対局設定に戻る</button>
@@ -458,7 +482,7 @@ body.tilt #table{background:#15382a;background-image:none}
           <circle cx="60" cy="104" r="9" class="m-dot"/><circle cx="60" cy="104" r="4" class="m-body"/>
         </svg>
       </div>
-      <div class="updated">最終更新 2026/12/25 20:19</div>
+      <div class="updated">最終更新 2026/12/25 20:34</div>
     </header>
     <section id="table" aria-label="卓">
       <div class="idle"><span data-idle="27"></span><span data-idle="28"></span><span data-idle="4" data-red="1"></span><span data-idle="13"></span><span data-idle="22"></span><span data-idle="33"></span><br>対局設定を選んで開始してください</div>
@@ -468,6 +492,7 @@ body.tilt #table{background:#15382a;background-image:none}
         <span class="coach-sel"><select id="assist2" aria-label="推奨手のAI"><option value="miaiA">MiaiA</option><option value="miai">MiaiB</option><option value="miaiC">MiaiC</option><option value="pxr">pxr</option><option value="epsilon">Epsilon</option><option value="engine">簡易エンジン</option></select>
         <select id="freq2" aria-label="おすすめ表示"><option value="every">毎打牌</option><option value="key">重要な場面</option><option value="manual">出さない</option></select></span>
       </div>
+      <div class="note-row"><button type="button" class="stats-btn" id="note-ask" disabled>💬 AIに理由を聞く</button><button type="button" class="stats-btn" id="note-save" disabled>🔖 局面を残す</button><button type="button" class="stats-btn" id="note-list">残した局面</button><span id="note-msg" aria-live="polite"></span></div>
       <div id="chat-log" class="chat-log" aria-live="polite"></div>
       <div class="chips" id="chips" hidden>
         <button type="button" class="btn small" id="ask" disabled>この局面を相談</button>
@@ -482,7 +507,7 @@ body.tilt #table{background:#15382a;background-image:none}
     </aside>
   </div>
   <footer class="credits">
-    このページは <a href="https://ryubosteri-art.github.io/mahjong-practice/" target="_blank" rel="noopener">麻雀練習卓</a>（ryubosteri-art さん作）を個人用に改造したものです（2026/12/25 から改造。途中保存と再開を追加）。
+    このページは <a href="https://ryubosteri-art.github.io/mahjong-practice/" target="_blank" rel="noopener">麻雀練習卓</a>（ryubosteri-art さん作）を個人用に改造したものです（2026/12/25 から改造。途中保存と再開・発声・待ちの表示・局面の記録を追加）。
     ソース: <a href="https://github.com/surfkarasawa/mahjong-practice" target="_blank" rel="noopener">GitHub</a>（<a href="LICENSE">GPL-3.0</a>）
     <br>    AI: <a href="https://riichi.miai.moe/" target="_blank" rel="noopener">Miai Mahjong by nanomena</a>
     ・モデルは <a href="MODEL-LICENSE.txt">Miai Model License 1.0</a>(© 2026 nanomena、改変なし)
@@ -496,13 +521,14 @@ body.tilt #table{background:#15382a;background-image:none}
     ・<a href="https://github.com/nanomena/EpsilonJAX" target="_blank" rel="noopener">EpsilonJAX</a> (nanomena ほか、<a href="epsilon/LICENSE-GPL-3.0.txt">GPL-3.0</a>) を JavaScript に移植
     ・手の形の表は <a href="epsilon/LICENSE-ShantenNumber-LGPL-3.0.txt">ShantenNumber (LGPL-3.0)</a>・<a href="epsilon/LICENSE-Nyanten.md">Nyanten (MIT)</a> 由来 (<a href="epsilon/NOTICE-EpsilonJAX.txt">NOTICE</a>)
     <br>立体表示: <a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a> (<a href="vendor/three/LICENSE">MIT</a>)
-    <div class="updated foot">最終更新 2026/12/25 20:19</div>
+    <div class="updated foot">最終更新 2026/12/25 20:34</div>
   </footer>
 </div>
 
 <div class="ov" id="result" hidden></div>
 <div class="ov" id="stats" hidden></div>
 <div class="ov" id="paifu" hidden></div>
+<div class="ov" id="notes" hidden></div>
 <div class="ov" id="setup">
   <div class="dlg setup">
     <h2>対局設定</h2>
@@ -537,18 +563,19 @@ body.tilt #table{background:#15382a;background-image:none}
       <p class="note" id="claude-note" hidden>Claudeが使えるか確認しています…</p>
     </div>
     <p class="note" id="dl-note"></p>
-    <div class="st-actions setup-foot"><button type="button" class="stats-btn" id="setup-stats">📊 成績を見る</button><button class="primary" id="start">対局開始</button></div>
+    <div class="st-actions setup-foot"><button type="button" class="stats-btn" id="setup-stats">📊 成績を見る</button><button type="button" class="stats-btn" id="setup-notes">🔖 残した局面</button><button class="primary" id="start">対局開始</button></div>
   </div>
 </div>
-<script src="i18n.js?v=7f73edaf"></script>
-<script>window.APP_VER="7f73edaf"</script>
-<script src="engine.js?v=7f73edaf"></script>
-<script src="miai-bridge.js?v=7f73edaf"></script>
-<script src="epsilon/bridge.js?v=7f73edaf"></script>
-<script src="pxr-bridge.js?v=7f73edaf"></script>
-<script src="aidata.js?v=7f73edaf"></script>
-<script src="paifu.js?v=7f73edaf"></script>
-<script src="resume.js?v=7f73edaf"></script>
-<script src="ui.js?v=7f73edaf"></script>
+<script src="i18n.js?v=707e4390"></script>
+<script>window.APP_VER="707e4390"</script>
+<script src="engine.js?v=707e4390"></script>
+<script src="miai-bridge.js?v=707e4390"></script>
+<script src="epsilon/bridge.js?v=707e4390"></script>
+<script src="pxr-bridge.js?v=707e4390"></script>
+<script src="aidata.js?v=707e4390"></script>
+<script src="paifu.js?v=707e4390"></script>
+<script src="resume.js?v=707e4390"></script>
+<script src="notes.js?v=707e4390"></script>
+<script src="ui.js?v=707e4390"></script>
 </body>
 </html>
