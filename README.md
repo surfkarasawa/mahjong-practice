@@ -3,7 +3,7 @@
 > **個人用の改造版です。** 元のサイトは [ryubosteri-art/mahjong-practice](https://github.com/ryubosteri-art/mahjong-practice)（ryubosteri-art さん作、GPL-3.0）。
 > 2026-12-25 からの変更点:
 > - 対局の途中保存と「続きから」を追加（`resume.js`、`engine.js`・`ui.js`・`index.html` の変更）
-> - 発声（端末の読み上げ音声）、聴牌時の待ちの表示、局面を残して文章の AI に理由を聞く機能を追加（`notes.js`、`ui.js`・`index.html` の変更）
+> - 発声（VOICEVOX で作った音声）、聴牌時の待ちの表示、局面を残して文章の AI に理由を聞く機能を追加（`notes.js`、`ui.js`・`index.html` の変更）
 > - 元の作者のアクセス解析タグと、AI データの配信元（Cloudflare）の設定を外した（データはこのリポジトリから読む）
 
 CPUやMiai相手に四人東風戦(設定で東南戦も可)を打ちながら、推奨手と解析を見て練習できるWebページ。
@@ -75,3 +75,10 @@ Miai は三人麻雀用のモデル `models/riichi-3p-2613.safetensors`(Mikiri v
 Epsilon-Prism (GPL-3.0) を組み込んでいるため、このサイトのコードは **GNU General Public License v3.0** で公開しています（全文: [LICENSE](LICENSE)）。
 
 ただし、同梱している AI のモデル・推論エンジン・素材は、それぞれのライセンスに従います（上の各節を参照）。特に pxr の重みは CC BY-NC 4.0（非営利のみ）、Miai のモデルは Miai Model License 1.0 です。
+
+## 発声の音声 (改造版で追加)
+
+`sound/voice/` の音声は [VOICEVOX](https://voicevox.hiroshiba.jp/) で作ったものです。クレジット: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:九州そら、VOICEVOX:東北きりたん
+
+- この音声は GPL-3.0 の対象外で、[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/) と [音源の利用規約](https://zunko.jp/con_ongen_kiyaku.html) に従います。音声を再利用・再配布する人も、同じ規約 (クレジット表記を含む) を守ってください。
+- 作り直す手順は `tools/voicevox/make_voice.py` にあります。

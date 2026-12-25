@@ -348,10 +348,12 @@
     // 音のファイルは、効果音が ON ならページを開いた時点で読み込んでおく (第一打牌に間に合うように)。
     // 読み込みと準備はタップ前でもできる。音を出すのだけはタップが必要 (iPhone の決まり)
     prepare() {
-      if (!S.sfx) return;
+      if (!S.sfx && !S.voice) return;
       try {
         if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; this.ctx = new AC(); }
         const get = name => fetch('sound/' + name + '.wav' + (window.APP_VER ? '?v=' + window.APP_VER : '')).then(r => r.arrayBuffer()).then(b => new Promise((ok, ng) => this.ctx.decodeAudioData(b, ok, ng)));
+        if (S.voice) Voice.load(get);
+        if (!S.sfx) return;
         if (!this.loading) this.loading = Promise.all([1, 2, 3].map(n => get('discard' + n))).then(b => { this.bufs = b; this.flush(); }).catch(() => { this.loading = null; });
         if (!this.extraLoading) this.extraLoading = Promise.all(['riichi', 'win'].map(k => get(k).then(buf => { this.extra[k] = buf; }))).catch(() => { this.extraLoading = null; });
       } catch (e) { }
@@ -412,8 +414,29 @@
       } catch (e) { }
     },
   };
-  // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・ペー)。端末に入っている日本語の読み上げ音声のうち、女性の声を使う
+  // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・ペー)。VOICEVOX で作った音声ファイル (sound/voice/キャラ_ことば.wav) を鳴らす。
+  // ファイルをまだ読めていないときだけ、端末の読み上げ音声 (女性の声) で代わりに言う
   const Voice = {
+    CAST: ['metan', 'zundamon', 'sora', 'kiritan'], // 自分・下家・対面・上家
+    FILES: { 'リーチ': 'riichi', 'ポン': 'pon', 'チー': 'chi', 'カン': 'kan', 'ロン': 'ron', 'ツモ': 'tsumo', 'ペー': 'pe' },
+    VOL: 0.9, bufs: {}, asked: {}, src: null,
+    load(get) {
+      for (const c of this.CAST) for (const w of Object.values(this.FILES)) {
+        const k = c + '_' + w; if (this.asked[k]) continue;
+        this.asked[k] = true; get('voice/' + k).then(b => { this.bufs[k] = b; }).catch(() => { this.asked[k] = false; });
+      }
+    },
+    // 音声ファイルで言う。鳴らせなければ false
+    file(word, seat) {
+      const b = this.bufs[this.CAST[rel(seat)] + '_' + this.FILES[word]], c = Sfx.ctx; if (!b || !c) return false;
+      try {
+        Sfx.watch(); if (c.state !== 'running') c.resume().catch(() => { });
+        if (this.src) try { this.src.stop(); } catch (e) { }
+        const src = this.src = c.createBufferSource(), g = c.createGain();
+        src.buffer = b; g.gain.value = this.VOL; src.connect(g); g.connect(c.destination); src.start();
+        return true;
+      } catch (e) { return false; }
+    },
     synth: window.speechSynthesis || null, unlocked: false, last: null,
     voices() {
       const l = (this.synth ? this.synth.getVoices() : []).filter(v => /^ja([-_]|$)/i.test(v.lang)), local = l.filter(v => v.localService);
@@ -426,7 +449,7 @@
     // ページに戻ってきたら、止まったままの発声を捨てて、次のタップでもう一度声を出せるようにする
     back() { this.unlocked = false; try { if (this.synth) { this.synth.cancel(); this.synth.resume(); } } catch (e) { } },
     say(word, seat) {
-      if (!S.voice || !this.synth || !word) return;
+      if (!S.voice || !word || this.file(word, seat) || !this.synth) return;
       try {
         const r = rel(seat), vs = this.voices(), u = new SpeechSynthesisUtterance(word);
         u.lang = 'ja-JP'; if (vs.length) u.voice = vs[r % vs.length];
@@ -2096,7 +2119,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     $('#tap2').checked = !!S.tap2; $('#tap2s').value = S.tap2 ? '1' : '0';
     $('#tap2').onchange = e => setTap2(e.target.checked); $('#tap2s').onchange = e => setTap2(e.target.value === '1');
     $('#sfx').checked = !!S.sfx; $('#sfx').onchange = e => { S.sfx = e.target.checked; saveSettings(); if (S.sfx) { Sfx.wake(true); setTimeout(() => Sfx.play(), 300); } };
-    $('#voice').checked = !!S.voice; $('#voice').onchange = e => { S.voice = e.target.checked; saveSettings(); if (S.voice) Voice.say('リーチ', S.me); };
+    $('#voice').checked = !!S.voice; $('#voice').onchange = e => { S.voice = e.target.checked; saveSettings(); if (S.voice) { Sfx.wake(true); setTimeout(() => Voice.say('リーチ', S.me), 400); } };
     $('#tilt').checked = !!S.tilt; document.body.classList.toggle('tilt', !!S.tilt); if (S.tilt) load3d();
     $('#tilt').onchange = e => { S.tilt = e.target.checked; document.body.classList.toggle('tilt', S.tilt); if (S.tilt) load3d(); saveSettings(); fitTable(); S.boardInner = null; render(); };
     addEventListener('table3d-ready', () => { S.boardInner = null; if (S.G) render(); });
