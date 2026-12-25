@@ -12,6 +12,23 @@
     put(n) { const l = this.load(), i = l.findIndex(x => x.id === n.id); if (i < 0 && l.length >= MAX) return false; if (i < 0) l.push(n); else l[i] = n; return this.save(l); },
     remove(id) { return this.save(this.load().filter(n => n.id !== id)); }
   };
+  // 読み込んだファイルの局面。中身は信用せず、決まった項目だけを決まった型で写し取る (使えないものは null)
+  const str = (x, max) => typeof x === 'string' ? x.slice(0, max) : '';
+  function clean(x) {
+    if (!ok(x) || !Number.isSafeInteger(x.id) || x.id <= 0 || x.id > 8.64e15) return null;
+    const r = x.rec, list = r && Array.isArray(r.list) ? r.list.filter(c => c && typeof c.label === 'string').slice(0, 20).map(c => ({ label: str(c.label, 100), num: str(c.num, 30) })) : [];
+    const hand = Array.isArray(x.hand) ? x.hand.filter(i => Number.isInteger(i) && i >= 0 && i < 136).slice(0, 14) : [];
+    return { id: x.id, n: x.n === 3 ? 3 : 4, rule: x.rule === 'tenhou' ? 'tenhou' : 'majsoul', title: str(x.title, 200), hand, drawn: x.drawn === true && hand.length > 0,
+      state: str(x.state, 20000), ask: str(x.ask, 1000), engine: str(x.engine, 20000), rec: list.length ? { src: str(r.src, 50), diff: r.diff === true, list } : null, choice: str(x.choice, 100) || null };
+  }
+  // 今ある局面に足す。同じものは飛ばし、いっぱいなら新しいものから入るだけ入れる (今あるものは消さない)
+  function merge(raw) {
+    const l = Store.load(), have = new Set(l.map(n => n.id));
+    const fresh = raw.map(clean).filter(n => n && !have.has(n.id) && have.add(n.id)).sort((a, b) => b.id - a.id), add = fresh.slice(0, Math.max(0, MAX - l.length));
+    if (!add.length) return { added: 0, full: fresh.length, failed: false };
+    const saved = Store.save(l.concat(add).sort((a, b) => a.id - b.id));
+    return { added: saved ? add.length : 0, full: fresh.length - add.length, failed: !saved };
+  }
   // 推奨と自分の手が同じか (AI によって「ツモ切り」の有無や和了の呼び方が違うので、そろえて比べる)
   const norm = s => /和了|^ロン$|^ツモ$/.test(s) ? '和了' : s.replace('(ツモ切り)', '');
   // AI に渡す質問文
@@ -34,6 +51,6 @@
     } else if (!q) L.push('この局面でどの手がよいか、理由と一緒に教えてください。');
     return L.join('\n');
   }
-  root.Notes = { Store, prompt, KEY, MAX };
+  root.Notes = { Store, prompt, clean, merge, KEY, MAX };
   if (typeof module !== 'undefined') module.exports = root.Notes;
 })(typeof self !== 'undefined' ? self : globalThis);

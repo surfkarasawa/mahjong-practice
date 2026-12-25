@@ -561,7 +561,7 @@
     const ov = $('#notes'), l = Notes.Store.load().slice().sort((a, b) => b.id - a.id);
     ov.innerHTML = `<div class="dlg"><h2>残した局面</h2>${l.length ? `<ul class="nt-list">${l.map(n => `<li><div class="nt-t"><b>${esc(n.title)}</b><span class="muted">${fmtAt(n.id)}</span></div>${noteHead(n)}
       <div class="nt-b"><button type="button" class="stats-btn" data-open="${n.id}">💬 AIに聞く</button><button type="button" class="stats-btn" data-del="${n.id}">削除</button></div></li>`).join('')}</ul>` : '<p class="muted">まだありません。対局中に「🔖 局面を残す」を押すと、ここにたまります。</p>'}
-      <p class="st-note">この端末のブラウザの中に、${Notes.MAX}件まで保存します。</p>
+      <p class="st-note">この端末のブラウザの中に、${Notes.MAX}件まで保存します。控えを取るときは、成績画面の「書き出す」を使ってください。</p>
       <div class="st-actions"><span></span><button type="button" class="primary" id="nt-close">閉じる</button></div></div>`;
     ov.hidden = false;
     ov.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const n = Notes.Store.get(+b.dataset.open); if (n) showNote(n, true); });
@@ -1416,9 +1416,9 @@
     });
     $('#pf-close').onclick = () => { ov.hidden = true; };
   }
-  // 成績と牌譜のバックアップ (書き出し・読み込み)
+  // 成績・牌譜・残した局面のバックアップ (書き出し・読み込み)
   function exportBackup() {
-    const data = { app: 'mahjong-practice', kind: 'backup', v: 1, at: new Date().toISOString(), stats: Stats.load(), paifu: PaifuStore.load() };
+    const data = { app: 'mahjong-practice', kind: 'backup', v: 1, at: new Date().toISOString(), stats: Stats.load(), paifu: PaifuStore.load(), notes: Notes.Store.load() };
     download(`麻雀練習卓_成績_${ymd(Date.now())}.json`, JSON.stringify(data));
   }
   // 読み込んだファイルの中身は信用しない: 決まった項目だけを、決まった型で写し取る (使えない記録は null)
@@ -1453,9 +1453,16 @@
       cur.games = cur.games.concat(add).sort((a, b) => a.id - b.id); Stats.save(cur);
       let pf = 0;
       if (Array.isArray(d.paifu)) { const l = PaifuStore.load(), ids = new Set(l.map(x => x.id)); for (const x of d.paifu.map(cleanPaifu)) if (x && !ids.has(x.id)) { ids.add(x.id); l.push(x); pf++; } l.sort((a, b) => a.id - b.id); PaifuStore.save(l.slice(-PaifuStore.MAX)); }
+      let nt = '';
+      if (Array.isArray(d.notes)) {
+        const r = Notes.merge(d.notes); syncNotes();
+        if (r.added) nt += `残した局面を${r.added}件読み込みました。`;
+        if (r.failed) nt += 'ブラウザの保存容量が足りず、残した局面は読み込めませんでした。';
+        if (r.full) nt += `残した局面は${Notes.MAX}件までなので、${r.full}件は読み込めませんでした。`;
+      }
       Stats.fixOldSanma();
       const dup = games.length - add.length;
-      done(add.length ? `${add.length}対局ぶんの成績を読み込みました${dup ? `（すでにあった${dup}対局は飛ばしました）` : ''}。${pf ? `牌譜も${pf}件読み込みました。` : ''}` : `新しい成績はありませんでした（このファイルの${dup}対局は、もう読み込まれています）。${pf ? `牌譜は${pf}件読み込みました。` : ''}`);
+      done((add.length ? `${add.length}対局ぶんの成績を読み込みました${dup ? `（すでにあった${dup}対局は飛ばしました）` : ''}。${pf ? `牌譜も${pf}件読み込みました。` : ''}` : `新しい成績はありませんでした（このファイルの${dup}対局は、もう読み込まれています）。${pf ? `牌譜は${pf}件読み込みました。` : ''}`) + nt);
     };
     fr.onerror = () => done('ファイルを読めませんでした。');
     fr.readAsText(file);
@@ -1505,8 +1512,8 @@
       </div>
       ${bar}
       <table class="st-recent"><tbody>${recent}</tbody></table>` : '<p class="muted">まだ記録がありません。対局すると自動で記録されます。</p>'}
-      <p class="st-note">局ごとの数字は途中でやめた対局も含みます。順位は最後まで打った対局だけ。成績と牌譜はこのブラウザの中に保存されます。ほかの端末やブラウザに移すときや、念のための控えには「書き出す」を使ってください。</p>
-      <div class="st-io"><button class="stats-btn" id="st-export">💾 成績と牌譜を書き出す</button><button class="stats-btn" id="st-import">📂 読み込む</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
+      <p class="st-note">局ごとの数字は途中でやめた対局も含みます。順位は最後まで打った対局だけ。成績・牌譜・残した局面はこのブラウザの中に保存されます。ほかの端末やブラウザに移すときや、念のための控えには「書き出す」を使ってください。</p>
+      <div class="st-io"><button class="stats-btn" id="st-export">💾 成績・牌譜・局面を書き出す</button><button class="stats-btn" id="st-import">📂 読み込む</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
       <p class="pf-msg" id="st-msg" aria-live="polite">${esc(showStats.msg || '')}</p>
       <div class="st-actions"><button class="danger" id="st-reset">記録を消す</button><button class="primary" id="st-close">${back ? '戻る' : '閉じる'}</button></div></div>`;
     showStats.msg = '';
