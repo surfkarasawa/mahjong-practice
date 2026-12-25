@@ -1331,11 +1331,19 @@
 
   // ---------- エージェント ----------
   // 対局を途中でやめたら、その対局の進行をここで止める
-  const QUIT = new Error('quit');
+  const QUIT = new Error('quit'), DIVERGED = new Error('途中保存と局面が合いません');
   async function agent(seat, req) {
     const G = S.G; if (G.quit) throw QUIT;
+    // 続きから: 保存した手をなぞる。最後の1手からは、ふだん通り画面に出す
+    if (S.save.replaying) {
+      const r = S.save.next(G, seat, req); if (!r) throw DIVERGED;
+      if (!S.save.replaying) { S.catchUp = true; render(); }
+      return r;
+    }
     const r = await agentInner(seat, req);
     if (G.quit) throw QUIT;
+    S.save.data.cfg.assist = curAssist();
+    S.save.add(G, seat, req, r);
     return r;
   }
   async function agentInner(seat, req) {
@@ -1443,6 +1451,8 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
   }
   async function emitInner(type, d) {
     const G = S.G;
+    if (type === 'handStart') S.save.handStart(G, { stats: Stats.cur, paifu: S.rec ? S.rec.log : [] });
+    if (type === 'gameover') S.save.clear();
     if (S.rec) { S.rec.onEvent(G, type, d); if (type === 'result') PaifuStore.keep(); if (type === 'gameover') { S.recInfo.done = true; S.recInfo.rank = d.ranking.indexOf(S.me) + 1; PaifuStore.keep(); } }
     if (S.miai) await S.miai.onEvent(G, type, d);
     if (S.pxr) await S.pxr.onEvent(G, type, d);
@@ -1458,6 +1468,14 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
       const rk = G.ranking().indexOf(S.me) + 1;
       postEvent(`${G.roundName()} ${G.honba}本場 開始 ・ あなたは${WIND(G.seatWind(S.me))}家 ${G.players[S.me].score}点 (${rk}位)`);
       say(`${G.roundName()}${G.honba ? ' ' + G.honba + '本場' : ''} スタート！あなたは${WIND(G.seatWind(S.me))}家、今${rk}位だよ`);
+    }
+    if (S.save.replaying) {
+      // 続きから: 途中の手は、演出なしで対局ログにだけ残す
+      if (type === 'discard' && d.riichi) addLog(`${seatLabel(d.seat)} 立直 (宣言牌 ${MJ.tileName(d.tile)})`, 'rch');
+      if (type === 'call') addLog(`${seatLabel(d.seat)} ${({ chi: 'チー', pon: 'ポン', minkan: 'カン' })[d.type]} ${MJ.tileName(d.tile)}`);
+      if (type === 'kita') addLog(`${seatLabel(d.seat)} 北抜き`);
+      if (type === 'kan') addLog(`${seatLabel(d.seat)} ${d.type === 'ankan' ? '暗槓' : '加槓'} ${MJ.NAMES[d.kind]}`);
+      return;
     }
     if (type === 'discard' && d.seat !== S.me && use3d()) await showPull(G, d);
     if (type === 'discard') Sfx.play(d.riichi ? 'riichi' : null);
@@ -1599,7 +1617,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     const pfId = S.recInfo && S.recInfo.id;
     if (pfId && PaifuStore.get(pfId)) $('#go-paifu').onclick = () => showPaifu(pfId); else $('#go-paifu').hidden = true;
     ov.hidden = false;
-    $('#again').onclick = () => { ov.hidden = true; $('#setup').hidden = false; };
+    $('#again').onclick = () => { ov.hidden = true; $('#setup').hidden = false; syncResume(); };
   }
 
   function renderLog() {
@@ -1673,30 +1691,33 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     addLog(S.assistNote, 'warn');
     if (S.pending && S.pending.seat === S.me) startAdvice();
   }
-  async function start() {
-    const NPL = +$('#players').value === 3 ? 3 : 4;
+  // saved: 途中保存のデータ (「続きから」のとき)。なければ設定画面の内容で新しく始める
+  async function start(saved) {
+    const cfg = saved ? saved.cfg : { n: +$('#players').value === 3 ? 3 : 4, length: +$('#length').value, rule: $('#rule').value, assist: $('#assist').value };
+    const NPL = cfg.n, btn = saved ? $('#resume-btn') : $('#start'), other = saved ? $('#start') : $('#resume-btn');
+    other.disabled = true; // 読み込み中にもう一方を押せないように
     const types = ['opp1', 'opp2', 'opp3'].slice(0, NPL - 1).map(id => $('#' + id).value).map(t => NPL === 3 && t === 'pxr' ? 'miai' : t);
-    S.keepAi(NPL);
-    S.setup = { ai4: { ...S.ai[4] }, ai3: { ...S.ai[3] }, length: $('#length').value };
-    S.freq = $('#freq').value; $('#freq2').value = S.freq; syncCoach(); S.tier = $('#tier').value; S.oppTier = $('#oppTier').value; S.rule = $('#rule').value; S.players = +$('#players').value === 3 ? 3 : 4; saveSettings();
-    S.me = Math.floor(Math.random() * NPL);
-    const seats = [];
+    if (!saved) S.keepAi(NPL);
+    if (!saved) S.setup = { ai4: { ...S.ai[4] }, ai3: { ...S.ai[3] }, length: $('#length').value };
+    S.freq = $('#freq').value; $('#freq2').value = S.freq; syncCoach(); S.tier = $('#tier').value; S.oppTier = $('#oppTier').value; S.rule = cfg.rule; S.players = NPL; saveSettings();
+    S.me = saved ? cfg.me : Math.floor(Math.random() * NPL);
+    const seats = saved ? cfg.seats.map(p => ({ name: p.name, type: p.type })) : [];
     let oi = 0;
-    for (let s = 0; s < NPL; s++) {
+    if (!saved) for (let s = 0; s < NPL; s++) {
       if (s === S.me) seats.push({ name: 'あなた', type: 'human' });
       else seats.push({ name: '', type: types[oi++] });
     }
     nameSeats(seats);
     // 推奨手: pxr は四人麻雀だけ (三人麻雀では Miai)
-    S.assistPxr = $('#assist').value === 'pxr' && NPL === 4;
-    S.assistMiai = isMiai($('#assist').value) || ($('#assist').value === 'pxr' && NPL === 3);
-    S.assistEps = $('#assist').value === 'epsilon';
+    S.assistPxr = cfg.assist === 'pxr' && NPL === 4;
+    S.assistMiai = isMiai(cfg.assist) || (cfg.assist === 'pxr' && NPL === 3);
+    S.assistEps = cfg.assist === 'epsilon';
     S.miai = null;
     const miaiSeats = seats.map((p, s) => s).filter(s => isMiai(seats[s].type) || (s === S.me && S.assistMiai));
     const miaiBots = {};
-    for (const s of miaiSeats) miaiBots[s] = MIAI_BOT[s === S.me ? $('#assist').value : seats[s].type] || 'B';
+    for (const s of miaiSeats) miaiBots[s] = MIAI_BOT[s === S.me ? cfg.assist : seats[s].type] || 'B';
     if (miaiSeats.length) {
-      const btn = $('#start'), label = btn.textContent;
+      const label = btn.textContent;
       btn.disabled = true;
       try {
       for (;;) {
@@ -1705,7 +1726,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
           await MiaiWorker.load(miaiSeats.length, p => { btn.textContent = `Miai を読み込み中… ${Math.round(p * 100)}%`; }, NPL === 3 ? '3p' : '4p');
           await MiaiWorker.reset();
           const t = new MB.MiaiTable(MJ, MiaiWorker.backend(), miaiSeats, { bots: miaiBots, onSwitchError: (s, bot, e) => { console.warn(e); if (S.miai === t && S.assistMiai) assistFailed('Miai' + bot, MIAI_KEY[bot]); }, onError: e => { console.warn(e); addLog('Miai でエラーが起きたので、この局は CPU 強めで代打ちします', 'warn'); } });
-          await t.init(+$('#length').value === 1);
+          await t.init(cfg.length === 1);
           S.miai = t;
           if (window.AIData) { const src = [...new Set(Object.values(AIData.from))]; S.aiFrom = src.map(x => ({ cache: '端末に保存済み', cdn: 'Cloudflare', site: 'GitHub' })[x]).join('・'); }
           break;
@@ -1724,7 +1745,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     // 推奨手は対局中に切り替えられるので、自分の席はいつも入れておく (データの読み込みは、使うときまで待つ)
     const pxrSeats = seats.map((p, s) => s).filter(s => seats[s].type === 'pxr' || (s === S.me && NPL === 4));
     if (pxrSeats.some(s => seats[s].type === 'pxr') || S.assistPxr) {
-      const btn = $('#start'), label = btn.textContent;
+      const label = btn.textContent;
       btn.disabled = true;
       try {
       for (;;) {
@@ -1748,7 +1769,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     S.eps = null;
     const epsSeats = seats.map((p, s) => s).filter(s => seats[s].type === 'epsilon' || s === S.me);
     if (epsSeats.some(s => seats[s].type === 'epsilon') || S.assistEps) {
-      const btn = $('#start'), label = btn.textContent;
+      const label = btn.textContent;
       btn.disabled = true;
       try {
       for (;;) {
@@ -1770,14 +1791,18 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     }
     if (!S.eps) S.eps = new window.EpsilonBridge.EpsilonTable(MJ, lazyClient('epsilon', NPL === 3 ? '3p' : '4p'), epsSeats, { onError: e => console.warn(e) });
     syncAssist2();
+    other.disabled = false;
     $('#setup').hidden = true;
-    S.G = new MJ.Game({ players: seats, agent, emit, length: +$('#length').value, rule: S.rule });
+    S.G = new MJ.Game({ players: seats, agent, emit, length: cfg.length, rule: S.rule, resume: saved && saved.hand });
+    S.save = new Resume.Session({ n: NPL, length: cfg.length, rule: S.rule, me: S.me, assist: curAssist(), seats: seats.map(p => ({ name: p.name, type: p.type })) }, saved,
+      { onFull: () => addLog('ブラウザの保存容量が足りないため、途中保存ができませんでした', 'warn') });
     S.G.onRepair = () => { console.warn('手牌に残っていた牌を直しました'); addLog('手牌の表示のずれを自動で直しました', 'warn'); };
-    Stats.startGame(S.G);
+    if (saved) { Stats.cur = JSON.parse(JSON.stringify(saved.stats)); Stats.hand = null; } else Stats.startGame(S.G);
     // 牌譜 (天鳳形式) の記録
-    S.rec = window.Paifu ? new Paifu.Recorder(MJ, { names: seats.map(p => p.name), length: +$('#length').value, title: '麻雀練習卓' }) : null;
-    S.recInfo = { id: Stats.cur.id, at: Stats.cur.at, n: NPL, rule: S.rule, length: +$('#length').value, me: S.me, opp: Stats.cur.opp, done: false };
-    $('#subline').innerHTML = `<span>${NPL === 3 ? '三人' : '四人'}${$('#length').value === '2' ? '東南戦' : '東風戦'}</span><span>${S.rule === 'tenhou' ? '天鳳ルール準拠' : '雀魂ルール準拠'}</span><span>持ち時間なし</span>`;
+    S.rec = window.Paifu ? new Paifu.Recorder(MJ, { names: seats.map(p => p.name), length: cfg.length, title: '麻雀練習卓' }) : null;
+    if (S.rec && saved) S.rec.log = JSON.parse(JSON.stringify(saved.paifu || []));
+    S.recInfo = { id: Stats.cur.id, at: Stats.cur.at, n: NPL, rule: S.rule, length: cfg.length, me: S.me, opp: Stats.cur.opp, done: false };
+    $('#subline').innerHTML = `<span>${NPL === 3 ? '三人' : '四人'}${cfg.length === 2 ? '東南戦' : '東風戦'}</span><span>${S.rule === 'tenhou' ? '天鳳ルール準拠' : '雀魂ルール準拠'}</span><span>持ち時間なし</span>`;
     fitTable();
     // 小さいスマホでは、対局が始まったら卓の上端まで自動でスクロールする (卓と手牌を1画面に)
     if (matchMedia('(max-width:385px),(max-width:980px) and (max-height:600px)').matches && !matchMedia('(orientation:landscape) and (max-height:500px) and (pointer:coarse)').matches) setTimeout(() => $('#table').scrollIntoView({ block: 'start', behavior: 'smooth' }), 300);
@@ -1785,18 +1810,43 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     if (S.startNote) { const n = document.createElement('div'); n.className = 'msg sys'; n.textContent = S.startNote; $('#chat-log').appendChild(n); S.startNote = ''; }
     $('#quit-btn').hidden = false;
     const G = S.G;
-    try { await G.run(); } catch (e) { if (e === QUIT) return; console.error(e); addLog('エラーが起きました: ' + e.message, 'warn'); }
+    try { await G.run(); } catch (e) {
+      if (e === QUIT) return;
+      console.error(e);
+      // 途中保存をうまくなぞれなかった (保存したあとにプログラムが変わったときなど): その局の最初からにする
+      if (saved && (e === DIVERGED || S.save.replaying)) {
+        G.quit = true;
+        alertBox('途中の局面を元に戻せなかったので、この局の最初から再開しました。');
+        return start(Object.assign({}, saved, { acts: [] }));
+      }
+      addLog('エラーが起きました: ' + e.message, 'warn'); }
     if (S.G === G) $('#quit-btn').hidden = true;
   }
   // 「対局設定に戻る」: 今の対局をやめて設定画面を出す
   function quitGame() {
     const G = S.G; if (!G || G.over || G.quit) { $('#setup').hidden = false; return; }
-    if (!confirm('今の対局をやめて、対局設定に戻りますか？')) return;
+    if (!confirm('今の対局を中断して、対局設定に戻りますか？（「続きから」で再開できます）')) return;
     G.quit = true; stopCoach();
     const pd = S.pending; if (pd) { S.pending = null; S.riichiMode = false; S.chiPick = false; S.kanPick = false; pd.resolve({ type: 'pass' }); }
     $('#result').hidden = true; $('#quit-btn').hidden = true;
-    $('#setup').hidden = false;
+    $('#setup').hidden = false; syncResume();
     say('設定を選んで、またはじめよう！');
+  }
+  // 対局設定の一番上に、中断した対局があるときだけ「続きから」を出す
+  function syncResume() {
+    const d = Resume.Store.load(); $('#resume-box').hidden = !d;
+    if (!d) return;
+    const h = d.hand, c = d.cfg, t = new Date(d.at), mine = h.scores[c.me], rank = 1 + h.scores.filter((v, s) => v > mine || (v === mine && s < c.me)).length;
+    $('#resume-info').textContent = `${'東南西北'[Math.floor(h.round / c.n)]}${h.round % c.n + 1}局 ${h.honba}本場 ・ ${mine.toLocaleString()}点 (${rank}位) ・ ${c.n === 3 ? '三人' : '四人'}${c.length === 2 ? '東南戦' : '東風戦'} ・ ${t.getMonth() + 1}/${t.getDate()} ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')} に保存`;
+  }
+  function startNew() {
+    if (Resume.Store.load() && !confirm('中断した対局が残っています。新しく始めると、その続きはできなくなります。新しく始めますか？')) return;
+    start();
+  }
+  function resumeGame() {
+    const d = Resume.Store.load(); if (!d) return syncResume();
+    alertBox('前回の続きから再開しました。');
+    start(d);
   }
 
   function initClaude() {
@@ -1853,7 +1903,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     fitTable();
     document.querySelectorAll('[data-idle]').forEach(el => { el.outerHTML = el.dataset.red ? tileHTML(16) : tileHTML(+el.dataset.idle * 4 + 1); });
     $('#freq').value = S.freq; $('#tier').value = S.tier; $('#hint').checked = S.hint;
-    $('#start').onclick = start;
+    $('#start').onclick = startNew; $('#resume-btn').onclick = resumeGame; syncResume();
     $('#ask').onclick = () => coach('advice');
     $('#reveal').onchange = e => { S.reveal = e.target.checked; saveSettings(); render(); };
     $('#tap2-row').hidden = !TOUCH; document.body.classList.toggle('tap2', tap2On());

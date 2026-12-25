@@ -307,7 +307,16 @@ const MJ = (function () {
       this.length = o.length || 1; // 1=東風戦, 2=東南戦
       this.rule = o.rule === 'tenhou' ? 'tenhou' : 'majsoul'; // ルール: 雀魂 / 天鳳
       this.lastRound = this.length * this.n - 1; // オーラスの局番号
+      // 途中保存からの再開: 局の始まりの状態に戻し、最初の局だけ同じ牌山を使う (resume.js)
+      if (o.resume) {
+        const r = o.resume;
+        this.round = r.round; this.honba = r.honba; this.kyotaku = r.kyotaku; this.handNo = r.handNo - 1;
+        this.players.forEach((p, s) => p.score = r.scores[s]);
+        this.nextDeck = r.deck.slice();
+      }
     }
+    // 局の始まりの状態 (handStart のときに呼ぶ)
+    snapshot() { return { round: this.round, honba: this.honba, kyotaku: this.kyotaku, handNo: this.handNo, scores: this.players.map(p => p.score), deck: this.deck.slice() }; }
     get dealer() { return this.round % this.n; }
     seatWind(s) { return 27 + ((s - this.dealer + this.n) % this.n); }
     roundWind() { return 27 + Math.min(3, Math.floor(this.round / this.n)); }
@@ -358,7 +367,8 @@ const MJ = (function () {
       // 三麻は 2m〜8m を抜いた 108 枚。王牌は四麻も三麻も 14 枚残し (嶺上 4 + ドラ表示 10)。
       // 嶺上牌を引いたら山の最後の 1 枚を王牌に足すので、三麻の北抜きで 5 枚目以降も引ける
       const all = [...Array(136).keys()].filter(id => N === 4 || !((id >> 2) >= 1 && (id >> 2) <= 7));
-      const ids = shuffle(all, this.rng), T = ids.length, R = 4;
+      const ids = this.nextDeck || shuffle(all, this.rng), T = ids.length, R = 4;
+      this.deck = ids; this.nextDeck = null;
       const h = this.h = {
         wall: ids.slice(0, T - R - 10), rinshan: ids.slice(T - R - 10, T - 10), doraInds: ids.slice(T - 10, T - 5), uraInds: ids.slice(T - 5),
         doraCount: 1, pendingDora: 0, kanCount: 0, kanSeats: [], draws: 0, calls: false, turn: this.dealer, last: null,
