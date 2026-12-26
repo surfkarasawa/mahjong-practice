@@ -290,25 +290,32 @@ function nameTags(groups) {
   let box = host.querySelector(':scope > .ntags');
   if (!box) { box = document.createElement('div'); box.className = 'ntags'; host.appendChild(box); }
   const w = host.clientWidth, h = host.clientHeight || w, v = new THREE.Vector3();
-  const html = [];
+  const list = [];
   groups.forEach(([s, g]) => {
-    if (s.r === 0) return;
+    if (s.r === 0) { list.push([s, { x: w / 2, y: h }]); return; } // 自分: 卓の手前の真ん中
     g.updateMatrixWorld(true);
     const at = (x, z) => { v.set(x, 1.4, z).applyMatrix4(g.matrixWorld).project(camera); return { x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h }; };
     const half = g.userData.half * g.userData.k + 0.4, dx = g.userData.dx;
     let p;
     if (s.r === 2) p = at(0, 10.1 + 1.6); // 対面: 手牌の奥
     else { const a = at(dx - half, 10.1), b = at(dx + half, 10.1); p = a.y > b.y ? a : b; p.y += 26; } // 上家・下家: 手牌の列の手前の端 (奥だと対面の手牌に重なるため)
-    html.push(`<div class="ntag r${s.r} t-${s.type || ''}${s.turn ? ' turn' : ''}" style="left:${p.x.toFixed(0)}px;top:${p.y.toFixed(0)}px"><span class="ni">${s.icon || ''}</span>${esc3(s.name)}</div>`);
+    list.push([s, p]);
   });
-  box.innerHTML = html.join('');
+  // 名前やアイコンが同じ間は作り直さない (作り直すと、アイコンが一瞬消えて見えるため)
+  const key = JSON.stringify(list.map(([s]) => [s.r, s.type, s.icon, s.name, s.chara && s.chara.src]));
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = list.map(([s]) => `<div class="ntag r${s.r} t-${s.type || ''}">${s.chara ? `<img class="nch" src="${esc3(s.chara.src)}" alt="声: ${esc3(s.chara.name)}">` : ''}<span class="nn">${s.icon ? `<span class="ni">${s.icon}</span>` : ''}${esc3(s.name)}</span></div>`).join('');
+  }
+  list.forEach(([s, p], i) => { const el = box.children[i]; el.classList.toggle('turn', !!s.turn); el.style.left = p.x.toFixed(0) + 'px'; el.style.top = p.y.toFixed(0) + 'px'; });
   // 画面の端からはみ出さないように寄せる
   box.querySelectorAll('.ntag').forEach(el => {
     const hw = el.offsetWidth / 2 + 4, x = parseFloat(el.style.left);
     el.style.left = Math.min(w - hw, Math.max(hw, x)) + 'px';
     // 下にもはみ出さない (自分の手牌に重ならないように)
     const hh = el.offsetHeight / 2 + 3;
-    el.style.top = Math.min(h - hh, parseFloat(el.style.top)) + 'px';
+    const up = el.classList.contains('r2') ? Math.max(0, hh - 14) : 0; // 対面: アイコンの分だけ奥へ上げて、手牌に重ならないように
+    el.style.top = Math.max(hh, Math.min(h - hh, parseFloat(el.style.top) - up)) + 'px';
   });
 }
 const esc3 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

@@ -81,4 +81,8 @@ Epsilon-Prism (GPL-3.0) を組み込んでいるため、このサイトのコ�
 `sound/voice/` の音声は [VOICEVOX](https://voicevox.hiroshiba.jp/) で作ったものです。クレジット: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:九州そら、VOICEVOX:東北きりたん
 
 - この音声は GPL-3.0 の対象外で、[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/) と [音源の利用規約](https://zunko.jp/con_ongen_kiyaku.html) に従います。音声を再利用・再配布する人も、同じ規約 (クレジット表記を含む) を守ってください。
+
+`chara/` の顔アイコンは、[東北ずん子・ずんだもんプロジェクトの公式イラスト](https://zunko.jp/con_illust.html)（四国めたん `met_s212`、ずんだもん `zunmon_3005`、九州そら `sora_s001`、東北きりたん `kiritan_shiori`）の顔を切り抜いて縮小し、背景色を付けたものです。
+
+- この画像は GPL-3.0 の対象外で、権利は各権利者にあります。[キャラクター利用のガイドライン](https://zunko.jp/guideline.html) に従って非営利で使っています。このリポジトリから画像の利用を許諾するものではないので、使いたい人は公式の配布ページから入手し、ガイドラインを確認してください。
 - 作り直す手順は `tools/voicevox/make_voice.py` にあります。

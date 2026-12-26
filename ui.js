@@ -330,7 +330,7 @@
       edge = `<div class="edge"><span class="hand-s">${body.map(t).join('')}${showDrawn ? `<span class="dgap"></span>${t(P.drawn)}` : ''}</span><span class="melds-s">${P.melds.map(m => meldHTML(m, s)).join('')}${kitaHTML(P)}</span></div>`;
     }
     return `<div class="layer r${r}">
-      <div class="plate${turn}"><span class="wind">${WIND(G.seatWind(s))}</span><span class="pn">${s === S.me ? '' : (TYPE_ICON[p.type] || '') + ' '}${esc(p.name)}</span><span class="sc">${p.score.toLocaleString()}</span>${stick}</div>
+      <div class="plate${turn}"><img class="pch" src="${charaOf(s).src}" alt="声: ${charaOf(s).name}" title="声: ${charaOf(s).name}"><span class="wind">${WIND(G.seatWind(s))}</span><span class="pn">${s === S.me ? '' : (TYPE_ICON[p.type] || '') + ' '}${esc(p.name)}</span><span class="sc">${p.score.toLocaleString()}</span>${stick}</div>
       <div class="riv">${riverHTML(s)}</div>${edge}</div>`;
   }
   // 抜いた北 (三麻)
@@ -364,7 +364,7 @@
         return { tiles: rest };
       });
       if (P.kita && P.kita.length) melds.push({ tiles: P.kita.map(id => ({ id })) }); // 抜いた北は鳴きの横に表向きで
-      seats.push({ r, wind: WIND(G.seatWind(s)), name: p.name, icon: TYPE_ICON[p.type] || '', type: p.type, score: p.score, turn: h.turn === s, riichi: !!P.riichi, river: riv, hand, drawn, pull, melds: r === 0 ? [] : melds, show: !!S.reveal });
+      seats.push({ r, wind: WIND(G.seatWind(s)), name: p.name, icon: TYPE_ICON[p.type] || '', chara: charaOf(s), type: p.type, score: p.score, turn: h.turn === s, riichi: !!P.riichi, river: riv, hand, drawn, pull, melds: r === 0 ? [] : melds, show: !!S.reveal });
     }
     const dora = []; for (let i = 0; i < h.doraCount; i++) dora.push(h.doraInds[i]);
     return { round: G.roundName(), honba: G.honba, kyotaku: G.kyotaku, wall: h.wall.length, dora, doraKinds: doraKinds(), seats };
@@ -443,6 +443,9 @@
   };
   // 発声 (リーチ・ポン・チー・カン・ロン・ツモ・ペー)。VOICEVOX で作った音声ファイル (sound/voice/キャラ_ことば.wav) を鳴らす。
   // ファイルをまだ読めていないときだけ、端末の読み上げ音声 (女性の声) で代わりに言う
+  // 声のキャラの顔アイコン (chara/*.webp)。席ごとの声と同じ順
+  const CHARA = { metan: '四国めたん', zundamon: 'ずんだもん', sora: '九州そら', kiritan: '東北きりたん' };
+  const charaOf = s => { const k = Voice.CAST[rel(s)]; return { src: `chara/${k}.webp`, name: CHARA[k] }; };
   const Voice = {
     CAST: ['metan', 'zundamon', 'sora', 'kiritan'], // 自分・下家・対面・上家
     FILES: { 'リーチ': 'riichi', 'ポン': 'pon', 'チー': 'chi', 'カン': 'kan', 'ロン': 'ron', 'ツモ': 'tsumo', 'ペー': 'pe' },
@@ -1912,8 +1915,11 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
       body += `<div class="res-dora"><span>ドラ表示 ${d.dora.map(id => tileHTML(id, 'sm')).join('')}</span>${d.ura.length ? `<span>裏 ${d.ura.map(id => tileHTML(id, 'sm')).join('')}</span>` : ''}</div>`;
     } else if (d.kind === 'draw') {
       head = d.nagashi && d.nagashi.length ? '流し満貫' : '流局';
-      body = (d.nagashi && d.nagashi.length ? `<p>流し満貫: ${d.nagashi.map(s => esc(G.players[s].name)).join('、')}</p>` : '') + `<p>${d.tenpai.length ? '聴牌: ' + d.tenpai.map(s => esc(G.players[s].name)).join('、') : '全員ノーテン'}</p>` +
-        d.tenpai.map(s => `<div class="res-hand small"><span class="muted">${esc(G.players[s].name)}</span> ${d.hands[s].map(id => tileHTML(id, 'sm')).join('')}</div>`).join('');
+      body = (d.nagashi && d.nagashi.length ? `<p>流し満貫: ${d.nagashi.map(s => esc(G.players[s].name)).join('、')}</p>` : '') + (d.tenpai.length ? '' : '<p>全員ノーテン</p>') +
+        // 聴牌した人は手牌と待ち、それ以外の人はノーテンと出す (自分が先頭、あとは下家から順に)
+        (d.tenpai.length ? G.seats().map(i => (S.me + i) % G.n).map(s => `<div class="res-ten"><b>${esc(G.players[s].name)}</b>${d.tenpai.includes(s)
+          ? `<span class="res-hand small">${MJ.sortIds(d.hands[s]).map(id => tileHTML(id, 'sm')).join('')}</span><span class="res-wait"><span class="lbl">待ち</span>${MJ.waitsOf(d.hands[s], G.h.P[s].melds.length).map(k => kindHTML(k, 'sm')).join('')}</span>`
+          : '<span class="muted">ノーテン</span>'}</div>`).join('') : '');
     } else { head = '途中流局'; body = `<p>${d.reason}</p>`; }
     const tbl = G.seats().map(s => `<tr class="${s === S.me ? 'me' : ''}"><td>${WIND(G.seatWind(s))}</td><td>${esc(G.players[s].name)}</td><td class="num">${d.before[s].toLocaleString()}</td><td class="num ${d.deltas[s] > 0 ? 'up' : d.deltas[s] < 0 ? 'down' : ''}">${d.deltas[s] > 0 ? '+' : ''}${d.deltas[s] ? d.deltas[s].toLocaleString() : '±0'}</td><td class="num"><b>${G.players[s].score.toLocaleString()}</b></td></tr>`).join('');
     ov.innerHTML = `<div class="dlg"><h2>${head}</h2>${body}<table class="scores">${tbl}</table><button class="primary" id="next">次へ</button></div>`;
