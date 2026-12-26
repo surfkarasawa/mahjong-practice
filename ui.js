@@ -40,7 +40,9 @@
     // mode: '4p' (四人麻雀) / '3p' (三人麻雀)。モデルが違うので、切り替えたらワーカーを作り直す
     // 読み込みに失敗したら全部捨てて、次はまっさらな状態から読み直す
     hardReset() { this.ws.forEach(w => w.terminate()); this.ws = []; this.next = 0; this.bytes = null; this.mode = null; for (const id in this.wait) { this.wait[id].rej(new Error('reset')); delete this.wait[id]; } },
-    async load(want, onProgress, mode = '4p') {
+    // 読み込みは 1 つずつ (見比べ用の読み込み中に別の対局を始めても、四麻と三麻のモデルが混ざらないように)
+    load(...a) { const p = (this.loading || Promise.resolve()).then(() => this.load1(...a)); this.loading = p.catch(() => { }); return p; },
+    async load1(want, onProgress, mode = '4p') {
       const n = Math.min(want, this.size());
       if (this.mode !== mode) { this.ws.forEach(w => w.terminate()); this.ws = []; this.next = 0; if (this.bytes) this.bytes.model = null; this.mode = mode; }
       if (this.ws.length >= n) return;
@@ -69,7 +71,7 @@
   };
   // ---------- pxr (Web Worker で推論。3 席とも 1 つのワーカーで順番に考える) ----------
   const PxrWorker = {
-    w: null, n: 0, wait: {}, loading: null, onProgress: null,
+    w: null, n: 0, wait: {}, loading: null, onProgress: null, ok: false,
     call(msg) {
       return new Promise((res, rej) => { const id = ++this.n; this.wait[id] = { res, rej }; this.w.postMessage(Object.assign({ id }, msg)); });
     },
@@ -82,7 +84,7 @@
           const p = this.wait[data.id]; if (!p) return; delete this.wait[data.id]; data.ok ? p.res(data) : p.rej(new Error(data.error));
         };
         this.w.onerror = e => { for (const id in this.wait) { this.wait[id].rej(new Error(e.message || 'pxr worker error')); delete this.wait[id]; } };
-        this.loading = this.call({ op: 'load' }).catch(e => { this.loading = null; this.w.terminate(); throw e; });
+        this.loading = this.call({ op: 'load' }).then(r => { this.ok = true; return r; }).catch(e => { this.loading = null; this.w.terminate(); throw e; });
       }
       return this.loading;
     },
@@ -165,11 +167,11 @@
   try { if (window.caches) caches.open(AI_CACHE).then(c => c.keys().then(ks => ks.filter(k => /\/models\/riichi-[34]p-2612\.safetensors$/.test(k.url)).forEach(k => c.delete(k)))).catch(() => { }); } catch (e) { }
   try { if (window.caches) caches.keys().then(ks => ks.filter(k => k.startsWith('mj-ai-') && k !== AI_CACHE).forEach(k => caches.delete(k))).catch(() => { }); } catch (e) { }
   let S_setup0 = null;
-  try { const sv = JSON.parse(localStorage.getItem('mj-settings') || '{}'); S_setup0 = sv.setup || null; if (sv.reveal) S.reveal = true; Object.assign(S, { freq: sv.freq || S.freq, tier: sv.tier || S.tier, hint: sv.hint ?? S.hint, speedLv: sv.speedLv || S.speedLv, tilt: sv.tilt !== false, sfx: sv.sound !== false, voice: sv.voice !== false, tap2: !!sv.tap2, players: sv.players === 3 ? 3 : 4, rule: sv.rule === 'tenhou' ? 'tenhou' : 'majsoul' }); } catch (e) { }
+  try { const sv = JSON.parse(localStorage.getItem('mj-settings') || '{}'); S_setup0 = sv.setup || null; if (sv.reveal) S.reveal = true; Object.assign(S, { freq: sv.freq || S.freq, tier: sv.tier || S.tier, hint: sv.hint ?? S.hint, cmpOpen: sv.cmp !== false, speedLv: sv.speedLv || S.speedLv, tilt: sv.tilt !== false, sfx: sv.sound !== false, voice: sv.voice !== false, tap2: !!sv.tap2, players: sv.players === 3 ? 3 : 4, rule: sv.rule === 'tenhou' ? 'tenhou' : 'majsoul' }); } catch (e) { }
   // 2タップで打牌: 指で操作する端末 (スマホ・タブレット) だけで選べる。PC はマウスを乗せると牌が上がり、1クリックで切る (雀魂の PC 版と同じ)
   const TOUCH = (() => { try { return matchMedia('(hover: none)').matches; } catch (e) { return false; } })();
   const tap2On = () => TOUCH && !!S.tap2;
-  const saveSettings = () => { try { localStorage.setItem('mj-settings', JSON.stringify({ freq: S.freq, tier: S.tier, hint: S.hint, speedLv: S.speedLv, tilt: S.tilt, sound: !!S.sfx, voice: !!S.voice, tap2: !!S.tap2, players: S.players, rule: S.rule, setup: S.setup || S_setup0, reveal: !!S.reveal })); } catch (e) { } };
+  const saveSettings = () => { try { localStorage.setItem('mj-settings', JSON.stringify({ freq: S.freq, tier: S.tier, hint: S.hint, speedLv: S.speedLv, tilt: S.tilt, sound: !!S.sfx, voice: !!S.voice, tap2: !!S.tap2, cmp: S.cmpOpen !== false, players: S.players, rule: S.rule, setup: S.setup || S_setup0, reveal: !!S.reveal })); } catch (e) { } };
 
   // ---------- 牌 ----------
   // 筒子・索子は SVG で絵柄を描く (viewBox 30x40)
@@ -511,6 +513,7 @@
   function noteChoice(text) {
     const N = S.note; if (!N || N.n.choice) return;
     N.n.choice = text; noteFill(N);
+    if (S.cmp && S.cmp.choice == null) { S.cmp.choice = text; cmpDraw(); }
     if (N.saved && Notes.Store.get(N.n.id)) Notes.Store.put(N.n);
   }
   // AI がまだ考えているときは、少しだけ待つ
@@ -1200,6 +1203,7 @@
     S.analysis = pd.req.type === 'turn' ? analyzeTurn(S.me, o) : analyzeCall(S.me, o);
     S.analysis.miai = null;
     noteStart(S.analysis, o);
+    const D = cmpStart(pd), key = curAssist();
     const usePxr = !!(S.pxr && S.assistPxr && !S.pxr.broken);
     const useEps = !usePxr && !!(S.eps && S.assistEps && !S.eps.broken);
     const useMiai = !usePxr && !useEps && S.miai && S.assistMiai;
@@ -1213,9 +1217,10 @@
       if (A.type === 'turn') { A.bestK = -1; A.bestId = null; }
       $('#engine').insertAdjacentHTML('afterbegin', '<p class="muted miai-wait">Miai' + S.miai.bots[S.me] + ' が考え中…' + (S.catchUp ? '（この局の流れを読み込んでいます）' : '') + '</p>');
       S.catchUp = false;
-      S.miai.ready(S.me).then(() => {
+      (D.res[key] ? Promise.resolve() : S.miai.ready(S.me)).then(() => {
         if (S.analysis !== A || S.pending !== pd) return;
-        A.miai = miaiView(S.miai.advice(S.me), S.miai.bots[S.me]);
+        A.miai = D.res[key] || miaiView(S.miai.advice(S.me), S.miai.bots[S.me]);
+        cmpPut(D, key, A.miai);
         // 印は Miai の 1 位の牌。1 位が打牌でない(ツモ・カンなど)ときは印なし。Miai が使えなければ簡易エンジンの牌
         setBest(A);
         $('#engine').innerHTML = `<div class="eng-rec">${esc(localComment(A))}</div>` + engineHTML(A);
@@ -1228,10 +1233,11 @@
       const A = S.analysis;
       if (A.type === 'turn') { A.bestK = -1; A.bestId = null; }
       $('#engine').insertAdjacentHTML('afterbegin', '<p class="muted miai-wait">pxr が考え中…</p>');
-      S.pxr.advise(S.G, S.me, pd.req).then(r => {
+      cmpPxr(D).then(r => {
         if (S.analysis !== A || S.pending !== pd) return;
-        if (!r) return assistFailed('pxr');
+        if (!r) { D.pxrP = null; return assistFailed('pxr'); }
         A.miai = pxrView(r);
+        cmpPut(D, 'pxr', A.miai);
         setBest(A);
         $('#engine').innerHTML = `<div class="eng-rec">${esc(localComment(A))}</div>` + engineHTML(A);
         render();
@@ -1254,11 +1260,99 @@
         if (!S.sampleOK) engineNote(A, o);
       });
     }
+    cmpRun(D);
     $('#ask').disabled = !S.sampleOK;
     render();
     if (shouldAutoAsk(S.analysis)) coach('advice');
     else if (!S.sampleOK && !useMiai && !usePxr && !useEps) engineNote(S.analysis, o);
     if ((useMiai || usePxr || useEps) && adviceOn(S.analysis)) say('考え中…'); else sayAdvice(S.analysis);
+  }
+  // ---------- 推奨の見比べ (MiaiA・B・C・pxr) ----------
+  // 自分が判断するたびに、4つの AI の答えをその手の記録 (S.cmp) にためる。打牌したあとも次の番まで残すので、切り替えて見られる
+  const CMP_KEYS = ['miaiA', 'miai', 'miaiC', 'pxr'];
+  const cmpKeys = () => (S.G ? S.G.n : S.players) === 3 ? CMP_KEYS.slice(0, 3) : CMP_KEYS;
+  const cmpOn = () => S.cmpOpen !== false && S.freq !== 'manual';
+  const cmpKind = k => k === 'pxr' ? 'pxr' : 'miai';
+  const cmpMode = () => (S.G ? S.G.n : S.players) === 3 ? '3p' : '4p';
+  // 自分の席の Miai: 対局で使っているものがあればそれ、なければ見比べ専用のもの
+  const cmpTable = () => S.miai && S.miai.seats.includes(S.me) ? S.miai : S.cmpMiai;
+  const cmpLoaded = kind => kind === 'pxr' ? PxrWorker.ok : MiaiWorker.ws.length > 0 && MiaiWorker.mode === cmpMode();
+  const cmpLoad = { miai: null, pxr: null }; // 読み込みの状態: { p: 進み具合 } / { err: true } / null
+  function cmpInit() {
+    S.cmp = null; S.cmpView = CMP_KEYS.includes(curAssist()) ? curAssist() : 'miai'; cmpLoad.miai = cmpLoad.pxr = null;
+    if (MiaiWorker.ws.length && !S.miai) MiaiWorker.reset().catch(() => { });
+    S.cmpMiai = S.miai && S.miai.seats.includes(S.me) ? null : new MB.MiaiTable(MJ, MiaiWorker.backend(), [S.me], { lazy: true, onError: e => console.warn(e) });
+    if (S.cmpMiai) S.cmpMiai.eastOnly = S.cmpEast;
+    cmpAuto(); cmpDraw();
+  }
+  // 端末に保存済みのデータなら自動で読み込む。まだのとき (数十MBの通信になる) は、押されるまで待つ
+  async function cmpAuto() {
+    if (!cmpOn()) return;
+    for (const kind of [...new Set(cmpKeys().map(cmpKind))]) {
+      if (cmpLoaded(kind) || cmpLoad[kind]) continue;
+      try {
+        const f = kind === 'pxr' ? 'pxr/main.onnx' : `models/riichi-${cmpMode()}-2613.safetensors`;
+        if (window.caches && await (await caches.open(AI_CACHE)).match(new URL(f, location.href).href)) cmpFetch(kind);
+      } catch (e) { }
+    }
+  }
+  async function cmpFetch(kind) {
+    if (cmpLoad[kind] && !cmpLoad[kind].err) return;
+    const G = S.G, st = cmpLoad[kind] = { p: 0 }, prog = p => { st.p = p; if (cmpLoad[kind] === st) cmpDraw(); };
+    cmpDraw();
+    try {
+      if (kind === 'pxr') await PxrWorker.load(prog); else await MiaiWorker.load(1, prog, cmpMode());
+      if (cmpLoad[kind] === st) cmpLoad[kind] = null;
+    } catch (e) { console.warn(e); if (cmpLoad[kind] === st) cmpLoad[kind] = { err: true }; }
+    cmpDraw();
+    if (S.G === G && S.cmp) cmpRun(S.cmp);
+  }
+  function cmpStart(pd) {
+    if (S.cmp && S.cmp.pd === pd) return S.cmp; // 同じ番の間に AI を切り替えたとき
+    const T = cmpTable();
+    S.cmp = { pd, title: S.note.n.title, choice: null, res: {}, pxrP: null, busy: false, T, mark: T ? T.mark(S.me) : null };
+    cmpDraw();
+    return S.cmp;
+  }
+  // pxr には 1 つの番で 1 回だけ聞く (進行を渡すのも 1 回きりなので、結果を使い回す)
+  function cmpPxr(D) { return D.pxrP || (D.pxrP = S.pxr.advise(S.G, S.me, D.pd.req)); }
+  function cmpPut(D, k, v) { if (!CMP_KEYS.includes(k)) return; D.res[k] = v || null; if (S.cmp === D) cmpDraw(); }
+  // まだ聞いていない AI に聞く。Miai は 1 つずつ (選んでいる AI が先)。次の番になったら、残りは聞かない
+  async function cmpRun(D) {
+    if (!cmpOn() || S.cmp !== D) return;
+    if (cmpKeys().includes('pxr') && D.res.pxr === undefined && PxrWorker.ok && S.pxr && !S.pxr.broken && (D.pxrP || S.pending === D.pd)) cmpPxr(D).then(r => { if (D.res.pxr === undefined) cmpPut(D, 'pxr', pxrView(r)); });
+    if (D.busy || !D.T || !cmpLoaded('miai')) return;
+    D.busy = true;
+    const main = curAssist(), ks = CMP_KEYS.slice(0, 3).sort((a, b) => (b === main) - (a === main));
+    for (const k of ks) {
+      if (S.cmp !== D || !cmpOn()) break;
+      if (D.res[k] !== undefined) continue;
+      let r = null; try { r = await D.T.peek(S.me, MIAI_BOT[k], D.mark); } catch (e) { console.warn(e); }
+      if (D.res[k] === undefined) cmpPut(D, k, miaiView(r, MIAI_BOT[k]));
+    }
+    D.busy = false;
+  }
+  function cmpDraw() {
+    const el = $('#cmp-body'); if (!el) return;
+    const D = S.cmp, ks = cmpKeys(), v = ks.includes(S.cmpView) ? S.cmpView : ks[1], main = S.G ? curAssist() : null;
+    const stat = k => { // その AI の今の状態: 結果 / 文章
+      const kind = cmpKind(k), ld = cmpLoad[kind];
+      if (D && D.res[k]) return { r: D.res[k] };
+      if (ld && ld.err) return { s: '失敗', t: '読み込めませんでした。', btn: 'もう一度読み込む' };
+      if (ld) return { s: Math.round(ld.p * 100) + '%', t: `AI のデータを読み込んでいます… ${Math.round(ld.p * 100)}%` };
+      if (!cmpLoaded(kind)) return S.G ? { s: '未読込', t: 'この AI のデータは、まだ読み込んでいません。', btn: `読み込む（約${kind === 'pxr' ? 60 : 55}MB）` } : { s: '—', t: '対局を始めると表示します。' };
+      if (!D) return { s: '—', t: 'あなたの番になると表示します。' };
+      if (D.res[k] === null || (k === 'pxr' && S.pxr && S.pxr.broken)) return { s: '—', t: 'この手では答えを取れませんでした。' };
+      if (S.pending !== D.pd && !(k === 'pxr' ? D.pxrP : D.busy)) return { s: '—', t: 'この手では計算していません。次の番から表示します。' };
+      return { s: '…', t: '考え中…' };
+    };
+    const pick = c => `${c.d ? kindHTML(c.d.kind, 'sm') : `<b>${esc(c.type === 'chi' ? 'チー' : c.label)}</b>`}${c.d && c.d.riichi || c.type === 'reach' ? '<em>立直</em>' : c.d && c.d.red ? '<em>赤</em>' : ''}`;
+    const st = {}; for (const k of ks) st[k] = stat(k);
+    const now = st[v];
+    el.innerHTML = `<p class="cmp-t">${D ? `${esc(D.title)}${D.choice ? ` ・ 自分: <b>${esc(D.choice)}</b>` : ''}` : ''}</p>
+      <div class="cmp-tabs" role="tablist" style="--n:${ks.length}">${ks.map(k => `<button type="button" role="tab" data-cmp="${k}" aria-selected="${k === v}"><span class="cn">${k === main ? '★' : ''}${TYPE_LABEL[k]}</span>${st[k].r ? `<span class="cp">${pick(st[k].r.best)}</span><span class="cx">${advNum(st[k].r, st[k].r.best, 0)}</span>` : `<span class="cp muted">${st[k].s}</span>`}</button>`).join('')}</div>
+      <div class="cmp-d" role="tabpanel">${now.r ? miaiHTML(now.r) : `<p class="muted">${now.t}</p>${now.btn ? `<button type="button" class="stats-btn" id="cmp-load">${now.btn}</button>` : ''}`}</div>`;
+    const b = $('#cmp-load'); if (b) b.onclick = () => cmpFetch(cmpKind(v));
   }
   // Claudeなしのときは、エンジンのおすすめを相談欄に流す
   // おすすめを出すか (毎打牌 / 重要な場面のみ / 出さない)
@@ -1662,6 +1756,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     if (type === 'gameover') S.save.clear();
     if (S.rec) { S.rec.onEvent(G, type, d); if (type === 'result') PaifuStore.keep(); if (type === 'gameover') { S.recInfo.done = true; S.recInfo.rank = d.ranking.indexOf(S.me) + 1; PaifuStore.keep(); } }
     if (S.miai) await S.miai.onEvent(G, type, d);
+    if (S.cmpMiai) await S.cmpMiai.onEvent(G, type, d);
     if (S.pxr) await S.pxr.onEvent(G, type, d);
     if (S.eps) await S.eps.onEvent(G, type, d);
     Stats.onEvent(G, type, d);
@@ -1889,6 +1984,8 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     if (S.eps && v === 'epsilon') S.eps.broken = false;
     // Miai の打ち方を変える (初めて選んだときは、この局の流れを読み直すので少し待つ)
     if (isMiai(v) && S.miai && S.miai.seats.includes(S.me)) S.catchUp = S.miai.setBot(S.me, MIAI_BOT[v]) > 12;
+    if (CMP_KEYS.includes(v)) S.cmpView = v; // 見比べの欄も、選んだ AI に合わせる (打牌したあとでも、その手の答えが出る)
+    cmpDraw();
     // 対局中の切り替えは、その対局だけ (対局設定の「推奨手」は変えない)
     if (S.pending && S.pending.seat === S.me) startAdvice();
   }
@@ -2018,7 +2115,7 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     fitTable();
     // 小さいスマホでは、対局が始まったら卓の上端まで自動でスクロールする (卓と手牌を1画面に)
     if (matchMedia('(max-width:385px),(max-width:980px) and (max-height:600px)').matches && !matchMedia('(orientation:landscape) and (max-height:500px) and (pointer:coarse)').matches) setTimeout(() => $('#table').scrollIntoView({ block: 'start', behavior: 'smooth' }), 300);
-    S.note = null; syncNotes();
+    S.note = null; syncNotes(); S.cmpEast = cfg.length === 1; cmpInit();
     S.log = []; S.convo = []; S.handsSeen = 0; $('#chat-log').innerHTML = '';
     if (S.startNote) { const n = document.createElement('div'); n.className = 'msg sys'; n.textContent = S.startNote; $('#chat-log').appendChild(n); S.startNote = ''; }
     $('#quit-btn').hidden = false;
@@ -2171,7 +2268,11 @@ JSONのみで回答: {"discard":"5m","riichi":false}  (牌表記は 1m〜9m, 1p�
     $('#hint').onchange = e => { S.hint = e.target.checked; saveSettings(); render(); };
     $('#freq2').value = S.freq;
     $('#assist2').onchange = e => switchAssist(e.target.value);
-    $('#freq2').onchange = e => { S.freq = e.target.value; $('#freq').value = S.freq; saveSettings(); syncCoach(); if (S.analysis && S.pending) { sayAdvice(S.analysis); noteNow(); } if (S.G) render(); };
+    $('#cmp').open = S.cmpOpen !== false; cmpDraw();
+    $('#cmp').addEventListener('toggle', () => { S.cmpOpen = $('#cmp').open; saveSettings(); if (S.G && cmpOn()) { cmpAuto(); if (S.cmp) cmpRun(S.cmp); } cmpDraw(); });
+    // 描き直しても効くように、タブを囲む欄で受ける
+    $('#cmp-body').addEventListener('click', e => { const b = e.target.closest('[data-cmp]'); if (!b) return; S.cmpView = b.dataset.cmp; cmpDraw(); $(`#cmp-body [data-cmp="${S.cmpView}"]`).focus(); });
+    $('#freq2').onchange = e => { S.freq = e.target.value; $('#freq').value = S.freq; saveSettings(); syncCoach(); if (S.analysis && S.pending) { sayAdvice(S.analysis); noteNow(); } if (S.G) { render(); if (cmpOn()) { cmpAuto(); if (S.cmp) cmpRun(S.cmp); } cmpDraw(); } };
     syncCoach();
     $('#chat-form').addEventListener('submit', e => { e.preventDefault(); const q = $('#chat-in').value.trim(); if (q) { $('#chat-in').value = ''; coach('question', q); } });
     document.querySelectorAll('.chipq').forEach(b => b.onclick = () => coach('question', b.textContent));

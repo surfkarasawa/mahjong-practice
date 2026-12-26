@@ -26,6 +26,7 @@
     // opts.bots: 席ごとの打ち方 { 席: 'A' | 'B' | 'C' } (A: トップ狙い / B: バランス / C: ラス回避)
     constructor(MJ, backend, seats, opts = {}) {
       this.MJ = MJ; this.be = backend; this.seats = seats;
+      this.lazy = !!opts.lazy; // true: イベントはためておき、peek で聞かれたときだけ読ませる
       this.seq = 0; this.sent = {}; this.broken = false; this.reachFed = {};
       this.bots = {};  // 今使う打ち方
       this.base = {};  // 対局開始時の打ち方 (切り替えに失敗したらここへ戻す)
@@ -50,20 +51,21 @@
         if (!evs.length) continue;
         this.sent[s] = seq;
         this.hist[s].push(...evs);
-        this.sync(s);
+        if (!this.lazy) this.sync(s);
       }
     }
     // 今使う打ち方のセッションに、まだ渡していないイベントを渡す
-    sync(s) {
-      const bot = this.bots[s], x = this.sess[s][bot], seq = this.sent[s];
-      const evs = this.hist[s].slice(x.queued);
+    // upto・seq: 途中の時点までで止めて渡すとき (peek 用)
+    sync(s, bot = this.bots[s], upto = this.hist[s].length, seq = this.sent[s]) {
+      const x = this.sess[s][bot];
+      const evs = this.hist[s].slice(x.queued, upto);
       if (this.broken || !evs.length) return;
-      x.queued = this.hist[s].length;
+      x.queued = upto;
       if (x.fresh) { x.fresh = false; evs.unshift({ type: 'start_game' }); }
       x.chain = x.chain.then(async () => {
         if (this.broken || x.dead) return;
         try {
-          if (x.h == null) x.h = await this.be.session(s, this.eastOnly, bot, this.sess[s][this.base[s]].h);
+          if (x.h == null) x.h = await this.be.session(s, this.eastOnly, bot, (this.sess[s][this.base[s]] || {}).h);
           const r = await this.be.feed(x.h, evs);
           if (r.acted) x.last = Object.assign(r, { seq });
         } catch (e) {
@@ -83,6 +85,16 @@
       const n = this.hist[seat].length - this.sess[seat][bot].queued;
       this.sync(seat);
       return n; // これから読ませるイベントの数
+    }
+    // 今の時点の目印。あとから peek に渡すと、対局が先に進んでいても「この時点」の判断を聞ける
+    mark(seat) { return { hist: this.hist[seat], upto: this.hist[seat].length, seq: this.sent[seat] }; }
+    // 目印の時点の判断を、指定した打ち方に聞く。今使っている打ち方や対局の進行には影響しない
+    async peek(seat, bot, m) {
+      if (this.broken || this.hist[seat] !== m.hist) return null;
+      const x = this.sess[seat][bot] || (this.sess[seat][bot] = { h: null, fresh: true, queued: 0, chain: Promise.resolve(), last: null });
+      if (x.queued < m.upto) this.sync(seat, bot, m.upto, m.seq);
+      await x.chain;
+      return !this.broken && x.last && x.last.seq === m.seq ? x.last : null;
     }
     // その席に積んだイベントの処理が終わるのを待つ
     async ready(seat) { const x = this.cur(seat); if (x) await x.chain; }
