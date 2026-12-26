@@ -1,5 +1,10 @@
 // pxr を画面とは別スレッドで動かす Web Worker
 const V = location.search;
+// ONNX Runtime は最初に 4GB ぶんのメモリを予約しようとするため、iPhone では「Out of memory」で読み込めないことがある。
+// pxr が実際に使うのは約 132MB なので、予約の上限を 256MB (4096 ページ) に下げる
+const Mem = WebAssembly.Memory;
+WebAssembly.Memory = function (d) { return new Mem(d && d.shared && d.maximum > 4096 ? Object.assign({}, d, { maximum: 4096 }) : d); };
+WebAssembly.Memory.prototype = Mem.prototype;
 importScripts('ort/ort.wasm.min.js', 'pxr-core.js' + V, 'aidata.js' + V);
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = new URL('ort/', location.href).href;
@@ -30,7 +35,8 @@ async function handle({ data: m }) {
         const base = new URL('pxr/', location.href).href;
         const f = await fetchAll({
           wasm: base + 'pxrw.wasm', manifest: base + 'manifest.json', init: base + 'init.bin',
-          start: base + 'start.onnx', event: base + 'event.onnx', main: base + 'main.onnx', calls: base + 'calls.onnx',
+          start: base + 'start.onnx', // 名前に版を入れる (大きさが同じでも、端末に保存済みの古い版を使わないように)
+          event: base + 'event-1.2.onnx', main: base + 'main-1.2.onnx', calls: base + 'calls-1.2.onnx',
           ortwasm: ort.env.wasm.wasmPaths + 'ort-wasm-simd-threaded.wasm'
         }, p => self.postMessage({ progress: p }));
         ort.env.wasm.wasmBinary = f.ortwasm;

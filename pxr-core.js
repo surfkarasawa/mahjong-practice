@@ -20,7 +20,7 @@
       c.table = JSON.parse(c.str(c.w.pxr_table()));
       const so = Object.assign({ executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, opts.session || {});
       c.s = {};
-      for (const k of ['start', 'event', 'main', 'calls']) c.s[k] = await ort.InferenceSession.create(files[k], so);
+      for (const k of ['start', 'event', 'main', 'calls']) { c.s[k] = await ort.InferenceSession.create(files[k], so); files[k] = null; } // 使い終わった元データはすぐ手放す (スマホのメモリ対策)
       const ib = files.init, I = c.man.init;
       c.init = {};
       for (const k of ['P', 'R', 'K', 'V']) {

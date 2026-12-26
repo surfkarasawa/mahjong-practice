@@ -25,7 +25,9 @@
     ws: [], n: 0, wait: {}, bytes: null, next: 0,
     size() {
       const hc = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 8;
-      return Math.max(1, Math.min(4, hc, mem <= 4 ? 2 : 4));
+      // iPhone・iPad は端末のメモリ量を教えてくれず、使いすぎるとページごと落ちるので、少なめにする
+      const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      return Math.max(1, Math.min(4, hc, mem <= 4 || ios ? 2 : 4));
     },
     call(w, msg) {
       if (w.dead) return Promise.reject(new Error('Miai worker error'));
@@ -164,7 +166,7 @@
   // AI のデータ (Miai/pxr のモデルなど) は端末の Cache Storage に保存して、2回目からはそこから読む。
   // 中身を差し替えるときは AI_CACHE の名前の数字を上げる (古いものは自動で消す)
   // 入れ替えた古い Miai のデータも消す (端末の容量を空ける)
-  try { if (window.caches) caches.open(AI_CACHE).then(c => c.keys().then(ks => ks.filter(k => /\/models\/riichi-[34]p-2612\.safetensors$/.test(k.url)).forEach(k => c.delete(k)))).catch(() => { }); } catch (e) { }
+  try { if (window.caches) caches.open(AI_CACHE).then(c => c.keys().then(ks => ks.filter(k => /\/models\/riichi-[34]p-2612\.safetensors$|\/pxr\/(event|main|calls)\.onnx$/.test(k.url)).forEach(k => c.delete(k)))).catch(() => { }); } catch (e) { }
   try { if (window.caches) caches.keys().then(ks => ks.filter(k => k.startsWith('mj-ai-') && k !== AI_CACHE).forEach(k => caches.delete(k))).catch(() => { }); } catch (e) { }
   let S_setup0 = null;
   try { const sv = JSON.parse(localStorage.getItem('mj-settings') || '{}'); S_setup0 = sv.setup || null; if (sv.reveal) S.reveal = true; Object.assign(S, { freq: sv.freq || S.freq, tier: sv.tier || S.tier, hint: sv.hint ?? S.hint, cmpOpen: sv.cmp !== false, speedLv: sv.speedLv || S.speedLv, tilt: sv.tilt !== false, sfx: sv.sound !== false, voice: sv.voice !== false, tap2: !!sv.tap2, players: sv.players === 3 ? 3 : 4, rule: sv.rule === 'tenhou' ? 'tenhou' : 'majsoul' }); } catch (e) { }
@@ -1291,7 +1293,7 @@
     for (const kind of [...new Set(cmpKeys().map(cmpKind))]) {
       if (cmpLoaded(kind) || cmpLoad[kind]) continue;
       try {
-        const f = kind === 'pxr' ? 'pxr/main.onnx' : `models/riichi-${cmpMode()}-2613.safetensors`;
+        const f = kind === 'pxr' ? 'pxr/main-1.2.onnx' : `models/riichi-${cmpMode()}-2613.safetensors`;
         if (window.caches && await (await caches.open(AI_CACHE)).match(new URL(f, location.href).href)) cmpFetch(kind);
       } catch (e) { }
     }
@@ -1303,7 +1305,7 @@
     try {
       if (kind === 'pxr') await PxrWorker.load(prog); else await MiaiWorker.load(1, prog, cmpMode());
       if (cmpLoad[kind] === st) cmpLoad[kind] = null;
-    } catch (e) { console.warn(e); if (cmpLoad[kind] === st) cmpLoad[kind] = { err: true }; }
+    } catch (e) { console.warn(e); if (cmpLoad[kind] === st) cmpLoad[kind] = { err: String(e && e.message || e).slice(0, 200) }; }
     cmpDraw();
     if (S.G === G && S.cmp) cmpRun(S.cmp);
   }
@@ -1338,7 +1340,7 @@
     const stat = k => { // その AI の今の状態: 結果 / 文章
       const kind = cmpKind(k), ld = cmpLoad[kind];
       if (D && D.res[k]) return { r: D.res[k] };
-      if (ld && ld.err) return { s: '失敗', t: '読み込めませんでした。', btn: 'もう一度読み込む' };
+      if (ld && ld.err) return { s: '失敗', t: `読み込めませんでした。<br><span class="cmp-err">理由: ${esc(ld.err)}</span>`, btn: 'もう一度読み込む' };
       if (ld) return { s: Math.round(ld.p * 100) + '%', t: `AI のデータを読み込んでいます… ${Math.round(ld.p * 100)}%` };
       if (!cmpLoaded(kind)) return S.G ? { s: '未読込', t: 'この AI のデータは、まだ読み込んでいません。', btn: `読み込む（約${kind === 'pxr' ? 60 : 55}MB）` } : { s: '—', t: '対局を始めると表示します。' };
       if (!D) return { s: '—', t: 'あなたの番になると表示します。' };

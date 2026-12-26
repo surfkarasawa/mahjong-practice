@@ -6,7 +6,7 @@ from pxr_mahjong.model.fast import FastPolicy, EVENT_KEYS, ROW_KEYS, GAME_KEYS
 from pxr_mahjong.model.reader import NMAX
 from pxr_mahjong.model.layers import NEG
 
-def load_fast(ref="pxr_7M_v1.1"):
+def load_fast(ref="pxr_7M_v1.2"):
     m = load_policy(ref, "cpu")[0].eval().requires_grad_(False)
     return FastPolicy(m, torch.float32, slots=1)
 
