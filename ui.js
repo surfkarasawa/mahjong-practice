@@ -256,12 +256,35 @@
     const names = Array.from({ length: 34 }, (_, k) => tileFile(k)).concat([4, 13, 22].map(k => tileFile(k, true)));
     names.forEach((f, i) => {
       let tries = 0;
-      const load = () => { const img = tilePics[i] = new Image(); img.onerror = () => { if (++tries <= 6) setTimeout(load, 500 * 2 ** Math.min(tries, 5)); }; img.src = `tiles/${f}.svg`; };
+      const load = () => { const img = tilePics[i] = new Image(); img.onerror = () => { if (++tries <= 6) setTimeout(load, 500 * 2 ** Math.min(tries, 5)); };
+        // 同じ牌は 4 枚まで手に入るので、使い回す分もここで作っておく
+        img.onload = () => { for (let n = 0; n < 4; n++) { const c = new Image(); c.onload = () => { c.onload = null; poolPics([c]); }; c.src = `tiles/${f}.svg`; } };
+        img.src = `tiles/${f}.svg`; };
       load();
     });
   };
   // ページを開くのを遅らせないよう、操作できるようになってから読み始める
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', preloadTiles, { once: true }); else preloadTiles();
+  // 読み込み済みの絵 (img) の使い回し。手牌を描き直すたびに img を作り直すと、端末が絵を読み直す間だけ白い牌に見えることがある
+  // (iPhone はメモリが足りなくなると、読み込み済みの絵を捨てるため)。前の手牌の img か、ここにためた img を差し込んで防ぐ
+  const picPool = {}; // ファイル名 → 使っていない img
+  const picReady = i => i.complete && i.naturalWidth > 0;
+  const picKey = i => (i.getAttribute('src') || '').split('?')[0];
+  const poolPics = imgs => { for (const i of imgs) if (picReady(i)) { const L = picPool[picKey(i)] = picPool[picKey(i)] || []; if (L.length < 8 && !L.includes(i)) L.push(i); } };
+  // to: これから画面に出す部品 / from: 入れ替わりで消える部品
+  function reusePics(to, from) {
+    const old = {};
+    if (from) for (const i of from.querySelectorAll('.fimg')) if (picReady(i)) (old[picKey(i)] = old[picKey(i)] || []).push(i);
+    // img を別の文書 (template の中) へ移すと読み直しになるので、場所だけ取っておき、部品をこのページのものにしてから差し込む
+    const spots = [...to.querySelectorAll('.fimg')].map(i => { const m = document.createComment(''); i.replaceWith(m); return [m, i]; });
+    document.adoptNode(to);
+    for (const [m, i] of spots) {
+      const k = picKey(i), L = old[k] && old[k].length ? old[k] : picPool[k], pic = L && L.pop();
+      if (pic) { pic.className = i.className; pic.alt = i.alt; pic.draggable = false; }
+      m.replaceWith(pic || i);
+    }
+    for (const k in old) poolPics(old[k]);
+  }
   const kindHTML = (k, cls = '') => tileHTML(k * 4 + 3, cls);
   const kindsText = ks => ks.map(k => MJ.NAMES[k]).join(' ');
 
@@ -619,7 +642,7 @@
     const oldT = [...hand.querySelectorAll('.hand .t')], newT = [...nh.querySelectorAll('.hand .t')];
     const same = oldT.length === newT.length && oldT.every((e, i) => e.dataset.id === newT[i].dataset.id &&
       !!e.closest('.drawn') === !!newT[i].closest('.drawn'));
-    if (!same) { hand.replaceWith(nh); return; }
+    if (!same) { reusePics(nh, hand); hand.replaceWith(nh); return; }
     oldT.forEach((e, i) => {
       const n = newT[i];
       if (e.className !== n.className) e.className = n.className;
@@ -630,7 +653,7 @@
     });
     for (const sel of ['.waits', '.melds.mine', '#actions', '.autobar']) {
       const o = hand.querySelector(sel), n = nh.querySelector(sel);
-      if (o && n && o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
+      if (o && n && o.innerHTML !== n.innerHTML) { reusePics(n, o); o.replaceChildren(...n.childNodes); }
     }
   }
 
